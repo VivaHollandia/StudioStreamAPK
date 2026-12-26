@@ -61,14 +61,14 @@ export function applyAndroidNativePatch(options = {}) {
     }
   }
 
-  // Required for youtubedl-android to unpack embedded Python & FFmpeg native libraries
-  if (!/android:extractNativeLibs=/.test(manifest)) {
+  // Keep legacy external storage fallback for Android 10 (API 29).
+  // Native lib extraction is handled cleanly via Gradle packaging.jniLibs.useLegacyPackaging = true (AGP 8+).
+  manifest = manifest.replace(/\s*android:extractNativeLibs="(?:true|false)"/g, '');
+  if (!/android:requestLegacyExternalStorage=/.test(manifest)) {
     manifest = manifest.replace(
       /<application\b/,
-      '<application\n        android:extractNativeLibs="true"\n        android:requestLegacyExternalStorage="true"'
+      '<application\n        android:requestLegacyExternalStorage="true"'
     );
-  } else {
-    manifest = manifest.replace(/android:extractNativeLibs="false"/g, 'android:extractNativeLibs="true"');
   }
 
   // Add ACTION_SEND intent filter on MainActivity so StudyStream appears in YouTube's Share menu
@@ -92,6 +92,17 @@ export function applyAndroidNativePatch(options = {}) {
       rootGradle = rootGradle.replace(/google\(\)/g, 'google()\n        mavenCentral()');
       fs.writeFileSync(rootGradlePath, rootGradle, 'utf8');
     }
+  }
+
+  // 3b. Bump android/variables.gradle minSdkVersion to at least 24 (required by youtubedl-android 0.18.1)
+  const variablesGradlePath = path.join(androidDir, 'variables.gradle');
+  if (fs.existsSync(variablesGradlePath)) {
+    let varsGradle = fs.readFileSync(variablesGradlePath, 'utf8');
+    varsGradle = varsGradle.replace(
+      /(minSdkVersion\s*=\s*)(\d+)/,
+      (_match, prefix, num) => `${prefix}${Math.max(24, Number(num))}`
+    );
+    fs.writeFileSync(variablesGradlePath, varsGradle, 'utf8');
   }
 
   // 4. Optional keystore support (android-native/studystream.keystore)
@@ -137,6 +148,7 @@ export function applyAndroidNativePatch(options = {}) {
 ${MARKER_START}
 android {
     defaultConfig {
+        minSdkVersion 24
         ndk {
             abiFilters ${abiQuoted}
         }

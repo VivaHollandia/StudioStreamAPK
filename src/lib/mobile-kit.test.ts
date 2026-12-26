@@ -125,7 +125,7 @@ test('extractFirstMediaUrl extracts clean YouTube URLs from Android Share menu t
   assert.equal(extractFirstMediaUrl('no link here'), null);
 });
 
-test('setup-android-native.mjs idempotently injects Java plugin, Share intent, extractNativeLibs, and youtubedl-android deps', async () => {
+test('setup-android-native.mjs idempotently injects Java plugin, Share intent, minSdk 24, and youtubedl-android deps', async () => {
   const fs = await import('node:fs');
   const os = await import('node:os');
   const path = await import('node:path');
@@ -141,6 +141,11 @@ test('setup-android-native.mjs idempotently injects Java plugin, Share intent, e
     fs.writeFileSync(
       path.join(androidDir, 'build.gradle'),
       'allprojects {\n    repositories {\n        google()\n    }\n}\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(androidDir, 'variables.gradle'),
+      'ext {\n    minSdkVersion = 23\n    compileSdkVersion = 35\n    targetSdkVersion = 35\n}\n',
       'utf8'
     );
     fs.writeFileSync(
@@ -185,11 +190,16 @@ test('setup-android-native.mjs idempotently injects Java plugin, Share intent, e
     assert.equal(fs.existsSync(path.join(javaDir, 'MainActivity.java')), true);
 
     const manifestOut = fs.readFileSync(path.join(mainDir, 'AndroidManifest.xml'), 'utf8');
-    assert.match(manifestOut, /android:extractNativeLibs="true"/);
+    assert.doesNotMatch(manifestOut, /android:extractNativeLibs=/);
+    assert.match(manifestOut, /android:requestLegacyExternalStorage="true"/);
     assert.match(manifestOut, /android\.permission\.WAKE_LOCK/);
     assert.equal(manifestOut.match(/android\.intent\.action\.SEND/g)?.length, 1);
 
+    const varsGradleOut = fs.readFileSync(path.join(androidDir, 'variables.gradle'), 'utf8');
+    assert.match(varsGradleOut, /minSdkVersion = 24/);
+
     const appGradleOut = fs.readFileSync(path.join(appDir, 'build.gradle'), 'utf8');
+    assert.match(appGradleOut, /minSdkVersion 24/);
     assert.match(appGradleOut, /io\.github\.junkfood02\.youtubedl-android:library:0\.18\.1/);
     assert.match(appGradleOut, /io\.github\.junkfood02\.youtubedl-android:ffmpeg:0\.18\.1/);
     assert.match(appGradleOut, /useLegacyPackaging = true/);
