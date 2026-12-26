@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="ss-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1d4ed8" />
+      <stop offset="100%" stop-color="#2563eb" />
+    </linearGradient>
+    <linearGradient id="ss-shine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#ss-bg)" />
+  <rect width="512" height="256" rx="112" fill="url(#ss-shine)" />
+  <!-- Open book / media stream mark -->
+  <path
+    d="M116 184c0-18 15-32 34-30l98 11c5 1 8 5 8 10v174c0 6-6 10-12 8l-102-22c-15-3-26-16-26-32V184z"
+    fill="#ffffff"
+    fill-opacity="0.96"
+  />
+  <path
+    d="M396 184c0-18-15-32-34-30l-98 11c-5 1-8 5-8 10v174c0 6 6 10 12 8l102-22c15-3 26-16 26-32V184z"
+    fill="#dbeafe"
+  />
+  <!-- Play triangle centered cleanly over stream spine -->
+  <circle cx="256" cy="256" r="64" fill="#0f172a" />
+  <path d="M238 222l56 34-56 34V222z" fill="#ffffff" />
+  <!-- Subtle bottom progress bar -->
+  <rect x="166" y="392" width="180" height="14" rx="7" fill="#ffffff" fill-opacity="0.28" />
+  <rect x="166" y="392" width="112" height="14" rx="7" fill="#ffffff" />
+</svg>

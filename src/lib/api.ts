@@ -1,0 +1,296 @@
+import type {
+  AuthUser,
+  CookieBrowser,
+  Course,
+  CourseSearchResult,
+  MediaFileItem,
+  MediaJob,
+  PlaylistMetadata,
+  StorageStats,
+  TranscriptSegment,
+  UserSettings,
+  YouTubeCookiesStatus,
+  YouTubeMetadata,
+} from './types';
+
+import { normalizeMobileServerUrl, resolveApiUrlWithBase } from './mobile-kit';
+
+const API_BASE_STORAGE_KEY = 'studystream_api_base_url';
+let memoryAuthToken: string | null = null;
+
+export function setAuthToken(token: string | null): void {
+  memoryAuthToken = token;
+}
+
+export function getAuthToken(): string | null {
+  return memoryAuthToken;
+}
+
+export function getApiBaseUrl(): string {
+  if (typeof window !== 'undefined') {
+    try {
+      const saved = window.localStorage.getItem(API_BASE_STORAGE_KEY);
+      const normalized = saved ? normalizeMobileServerUrl(saved) : null;
+      if (normalized) return normalized;
+    } catch {
+      // Ignore storage access errors in restricted WebViews
+    }
+  }
+  const envBase =
+    typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL
+      ? String(import.meta.env.VITE_API_BASE_URL)
+      : '';
+  return normalizeMobileServerUrl(envBase) || '';
+}
+
+export function setApiBaseUrl(raw: string): string {
+  const normalized = raw.trim() ? normalizeMobileServerUrl(raw) : null;
+  if (raw.trim() && !normalized) {
+    throw new Error('Enter a valid http:// or https:// backend URL.');
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      if (normalized) {
+        window.localStorage.setItem(API_BASE_STORAGE_KEY, normalized);
+      } else {
+        window.localStorage.removeItem(API_BASE_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  return normalized || '';
+}
+
+export function resolveApiUrl(pathOrUrl: string): string {
+  return resolveApiUrlWithBase(pathOrUrl, getApiBaseUrl());
+}
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers || {});
+  if (!(init?.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (memoryAuthToken) {
+    headers.set('Authorization', `Bearer ${memoryAuthToken}`);
+  }
+
+  const targetUrl = resolveApiUrl(url);
+  const res = await fetch(targetUrl, { ...init, headers });
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  const rawText = await res.text();
+
+  if (!contentType.includes('application/json')) {
+    const looksLikeHtml = /^\s*<(?:!doctype|html)/i.test(rawText);
+    if (looksLikeHtml) {
+      throw new Error(
+        'Server returned an HTML page instead of API JSON. On Android/iOS, do not use an AI Studio ais-dev preview URL (it requires a browser cookie bridge). Connect to a published public URL or a self-hosted StudyStream server.'
+      );
+    }
+    if (!res.ok) {
+      throw new Error(`Request failed (${res.status}).`);
+    }
+    throw new Error('Server returned a non-JSON API response.');
+  }
+
+  let data: unknown = {};
+  try {
+    data = rawText ? JSON.parse(rawText) : {};
+  } catch {
+    throw new Error('Server returned a non-JSON API response.');
+  }
+
+  if (!res.ok) {
+    throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
+  }
+  return data as T;
+}
+
+export const api = {
+  getSettings: () => request<UserSettings>('/api/settings'),
+  updateSettings: (patch: Partial<UserSettings>) =>
+    request<UserSettings>('/api/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  register: (payload: { email: string; displayName: string; password: string }) =>
+    request<{ user: AuthUser; token: string; settings: UserSettings }>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  login: (payload: { email: string; password: string }) =>
+    request<{ user: AuthUser; token: string; settings: UserSettings }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  fetchYouTubeMetadata: (url: string) =>
+    request<YouTubeMetadata>('/api/youtube/metadata', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    }),
+  fetchPlaylistMetadata: (url: string) =>
+    request<PlaylistMetadata>('/api/youtube/playlist', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    }),
+  startDownload: (payload: Record<string, unknown>) =>
+    request<{ job: MediaJob }>('/api/youtube/download', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  startPlaylistDownload: (payload: Record<string, unknown>) =>
+    request<{ job: MediaJob; playlist: PlaylistMetadata }>('/api/youtube/playlist/download', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  splitYouTubeCourse: (payload: Record<string, unknown>) =>
+    request<{ job: MediaJob }>('/api/youtube/split-course', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getYouTubeCookiesStatus: () => request<YouTubeCookiesStatus>('/api/youtube/cookies/status'),
+  saveYouTubeCookies: (content: string) =>
+    request<YouTubeCookiesStatus>('/api/youtube/cookies', {
+      method: 'POST',
+      body: JSON.stringify({ content }),
+    }),
+  clearYouTubeCookies: () =>
+    request<YouTubeCookiesStatus>('/api/youtube/cookies', { method: 'DELETE' }),
+  setYouTubeBrowserMode: (browser: CookieBrowser) =>
+    request<YouTubeCookiesStatus>('/api/youtube/browser-cookies', {
+      method: 'POST',
+      body: JSON.stringify({ browser }),
+    }),
+
+  searchCourses: (params: {
+    q: string;
+    duration?: string;
+    uploadDate?: string;
+    sortBy?: string;
+    coursesOnly?: boolean;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params.q) qs.set('q', params.q);
+    if (params.duration) qs.set('duration', params.duration);
+    if (params.uploadDate) qs.set('uploadDate', params.uploadDate);
+    if (params.sortBy) qs.set('sortBy', params.sortBy);
+    if (params.coursesOnly) qs.set('coursesOnly', 'true');
+    return request<{ results: CourseSearchResult[] }>(`/api/search?${qs.toString()}`);
+  },
+
+  uploadMedia: (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request<{ filename: string; sizeBytes: number; durationSeconds: number; url: string }>(
+      '/api/media/upload',
+      { method: 'POST', body: fd }
+    );
+  },
+
+  convertMedia: (payload: Record<string, unknown>) =>
+    request<{ job: MediaJob }>('/api/media/convert', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  batchConvertMedia: (items: Record<string, unknown>[]) =>
+    request<{ jobs: MediaJob[] }>('/api/media/batch-convert', {
+      method: 'POST',
+      body: JSON.stringify({ items }),
+    }),
+  getDocCapabilities: () =>
+    request<{ ffmpeg: boolean; ghostscript: boolean }>('/api/docs/capabilities'),
+  uploadDocuments: (files: File[]) => {
+    const fd = new FormData();
+    files.forEach((f) => fd.append('files', f));
+    return request<{
+      files: Array<{ filename: string; sizeBytes: number; extension: string; url: string }>;
+    }>('/api/docs/upload', { method: 'POST', body: fd });
+  },
+  convertDocument: (payload: Record<string, unknown>) =>
+    request<{ job: MediaJob }>('/api/docs/convert', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  batchConvertDocuments: (items: Record<string, unknown>[]) =>
+    request<{ jobs: MediaJob[] }>('/api/docs/batch-convert', {
+      method: 'POST',
+      body: JSON.stringify({ items }),
+    }),
+  trimMedia: (payload: Record<string, unknown>) =>
+    request<{ job: MediaJob }>('/api/media/trim', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  splitMedia: (payload: Record<string, unknown>) =>
+    request<{ job: MediaJob }>('/api/media/split', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  extractThumbnail: (payload: { sourceFilename: string; timestampSeconds: number }) =>
+    request<{ job: MediaJob }>('/api/media/thumbnail', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getJobs: () => request<{ jobs: MediaJob[] }>('/api/jobs'),
+  cancelJob: (id: string) => request<{ job: MediaJob }>(`/api/jobs/${id}/cancel`, { method: 'POST' }),
+  retryJob: (id: string) => request<{ job: MediaJob }>(`/api/jobs/${id}/retry`, { method: 'POST' }),
+  deleteJob: (id: string) => request<{ deleted: boolean }>(`/api/jobs/${id}`, { method: 'DELETE' }),
+
+  getFiles: () => request<{ files: MediaFileItem[] }>('/api/files'),
+  deleteFile: (filename: string) =>
+    request<{ deleted: boolean }>(`/api/files/${encodeURIComponent(filename)}`, { method: 'DELETE' }),
+  getStorage: () => request<StorageStats>('/api/storage'),
+
+  getCourses: () => request<{ courses: Course[] }>('/api/courses'),
+  createCourse: (payload: {
+    title: string;
+    instructor: string;
+    description: string;
+    tags: string[];
+  }) =>
+    request<{ course: Course }>('/api/courses', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteCourse: (id: string) =>
+    request<{ deleted: boolean }>(`/api/courses/${id}`, { method: 'DELETE' }),
+  createModule: (courseId: string, title: string) =>
+    request<{ module: Course['modules'][number] }>(`/api/courses/${courseId}/modules`, {
+      method: 'POST',
+      body: JSON.stringify({ title }),
+    }),
+  createLesson: (moduleId: string, payload: Record<string, unknown>) =>
+    request<{ lesson: Course['modules'][number]['lessons'][number] }>(
+      `/api/modules/${moduleId}/lessons`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  updateLesson: (lessonId: string, payload: Record<string, unknown>) =>
+    request<{ updated: boolean }>(`/api/lessons/${lessonId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteLesson: (lessonId: string) =>
+    request<{ deleted: boolean }>(`/api/lessons/${lessonId}`, { method: 'DELETE' }),
+  reorderLessons: (
+    courseId: string,
+    updates: Array<{ lessonId: string; moduleId: string; orderIndex: number }>
+  ) =>
+    request<{ reordered: boolean }>(`/api/courses/${courseId}/reorder`, {
+      method: 'POST',
+      body: JSON.stringify({ updates }),
+    }),
+  generateTranscript: (lessonId: string, source: 'youtube' | 'whisper', title: string) =>
+    request<{ transcript: TranscriptSegment[]; source: string }>(
+      `/api/lessons/${lessonId}/transcript`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ source, title }),
+      }
+    ),
+};

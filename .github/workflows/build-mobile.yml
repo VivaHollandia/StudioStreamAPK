@@ -1,0 +1,187 @@
+name: Build StudyStream Mobile Apps (.apk & .ipa)
+
+on:
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: 'StudyStream backend API URL (https://...) baked into the APK & IPA'
+        required: false
+        type: string
+        default: 'https://studystream-1-801110799325.europe-west1.run.app'
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-android-apk:
+    name: Build Android (.apk)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - name: Setup Java 21 (Temurin)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install web dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Install Capacitor 7 Android tooling
+        run: npm install --no-save --legacy-peer-deps @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
+
+      - name: Validate and export backend API URL
+        id: api_url
+        env:
+          INPUT_SERVER_URL: ${{ inputs.server_url }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const defaultUrl = "https://studystream-1-801110799325.europe-west1.run.app";
+            const raw = (process.env.INPUT_SERVER_URL || defaultUrl).trim();
+            const u = new URL(raw);
+            if (u.protocol !== "http:" && u.protocol !== "https:") {
+              throw new Error("server_url must start with http:// or https://");
+            }
+            u.hash = "";
+            const normalized = u.toString().replace(/\/$/, "");
+            fs.appendFileSync(process.env.GITHUB_ENV, "VITE_API_BASE_URL=" + normalized + "\n");
+            const cfg = JSON.parse(fs.readFileSync("capacitor.config.json", "utf8"));
+            delete cfg.server;
+            cfg.android = { ...(cfg.android || {}), allowMixedContent: u.protocol === "http:", adjustMarginsForEdgeToEdge: "force" };
+            fs.writeFileSync("capacitor.config.json", JSON.stringify(cfg, null, 2) + "\n");
+            console.log("Using VITE_API_BASE_URL=" + normalized);
+          '
+
+      - name: Build StudyStream web UI bundle (bundled inside APK)
+        run: npx vite build
+
+      - name: Add and sync native Android project
+        run: |
+          if [ ! -d "android" ]; then npx cap add android; fi
+          npx cap sync android
+          node scripts/setup-android-native.mjs
+
+      - name: Apply StudyStream launcher icons
+        run: |
+          python3 - << 'PY'
+          import os
+          try:
+              from PIL import Image
+          except ImportError:
+              raise SystemExit(0)
+          if not os.path.exists("public/pwa-512x512.png"):
+              raise SystemExit(0)
+          src = Image.open("public/pwa-512x512.png").convert("RGBA")
+          fg_path = "public/pwa-maskable-512x512.png"
+          fg = Image.open(fg_path).convert("RGBA") if os.path.exists(fg_path) else src
+          res = "android/app/src/main/res"
+          for folder, sz in [("mipmap-mdpi", 48), ("mipmap-hdpi", 72), ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144), ("mipmap-xxxhdpi", 192)]:
+              d = os.path.join(res, folder)
+              os.makedirs(d, exist_ok=True)
+              src.resize((sz, sz), Image.LANCZOS).save(os.path.join(d, "ic_launcher.png"))
+              src.resize((sz, sz), Image.LANCZOS).save(os.path.join(d, "ic_launcher_round.png"))
+              fg.resize((sz, sz), Image.LANCZOS).save(os.path.join(d, "ic_launcher_foreground.png"))
+          PY
+
+      - name: Compile Android APK
+        working-directory: android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleDebug
+
+      - name: Prepare StudyStream-Android.apk
+        run: |
+          mkdir -p release
+          cp android/app/build/outputs/apk/debug/app-debug.apk release/StudyStream-Android.apk
+
+      - name: Upload Android .apk artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: StudyStream-Android-APK
+          path: release/StudyStream-Android.apk
+
+  build-ios-app:
+    name: Build iOS (.ipa)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - name: Install web dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Install Capacitor 7 iOS tooling
+        run: npm install --no-save --legacy-peer-deps @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/ios@^7.0.0
+
+      - name: Validate and export backend API URL
+        id: api_url
+        env:
+          INPUT_SERVER_URL: ${{ inputs.server_url }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const defaultUrl = "https://studystream-1-801110799325.europe-west1.run.app";
+            const raw = (process.env.INPUT_SERVER_URL || defaultUrl).trim();
+            const u = new URL(raw);
+            if (u.protocol !== "http:" && u.protocol !== "https:") {
+              throw new Error("server_url must start with http:// or https://");
+            }
+            u.hash = "";
+            const normalized = u.toString().replace(/\/$/, "");
+            fs.appendFileSync(process.env.GITHUB_ENV, "VITE_API_BASE_URL=" + normalized + "\n");
+            const cfg = JSON.parse(fs.readFileSync("capacitor.config.json", "utf8"));
+            delete cfg.server;
+            fs.writeFileSync("capacitor.config.json", JSON.stringify(cfg, null, 2) + "\n");
+            console.log("Using VITE_API_BASE_URL=" + normalized);
+          '
+
+      - name: Build StudyStream web UI bundle (bundled inside iOS app)
+        run: npx vite build
+
+      - name: Add and sync native iOS project
+        run: |
+          if [ ! -d "ios" ]; then npx cap add ios; fi
+          ICON_DEST="ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png"
+          if [ -f "public/pwa-512x512.png" ] && [ -d "$(dirname "$ICON_DEST")" ]; then
+            sips -z 1024 1024 public/pwa-512x512.png --out "$ICON_DEST" || true
+          fi
+          npx cap sync ios
+
+      - name: Compile unsigned iOS .ipa
+        run: |
+          mkdir -p release build/ios
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/ios \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+          mkdir -p build/ios/Payload
+          cp -R build/ios/Build/Products/Release-iphoneos/App.app build/ios/Payload/StudyStream.app
+          (cd build/ios && zip -qry ../../release/StudyStream-iOS.ipa Payload)
+
+      - name: Upload iOS .ipa artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: StudyStream-iOS-App
+          path: release/StudyStream-iOS.ipa

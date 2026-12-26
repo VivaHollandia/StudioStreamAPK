@@ -1,0 +1,63 @@
+extends: null
+appId: app.studystream.desktop
+productName: StudyStream
+copyright: Copyright © 2026 StudyStream
+directories:
+  output: release
+  buildResources: build
+asar: true
+npmRebuild: false
+nodeGypRebuild: false
+buildDependenciesFromSource: false
+asarUnpack:
+  - electron/**
+  - dist-server/**
+  - dist/**
+extraResources:
+  - from: build/bin
+    to: bin
+    filter:
+      - "**/*"
+files:
+  - electron/**
+  - electron/*
+  - dist/**
+  - dist-server/**
+  - package.json
+  - main.cjs
+  - index.js
+mac:
+  category: public.app-category.education
+  icon: build/icon.png
+  identity: "-"
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
+dmg:
+  title: StudyStream
+  artifactName: StudyStream-${version}-${arch}.dmg
+win:
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  artifactName: StudyStream-Setup-${version}.exe
+portable:
+  artifactName: StudyStream-Portable-${version}.exe

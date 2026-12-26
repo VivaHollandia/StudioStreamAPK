@@ -1,0 +1,105 @@
+name: Build StudyStream Desktop Installers (.dmg & .exe)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-mac-dmg:
+    name: Build macOS (.dmg)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - name: Install app dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Install Electron 35, electron-builder & static FFmpeg/FFprobe
+        run: npm install --no-save --legacy-peer-deps electron@^35.0.0 electron-builder@^26.0.0 ffmpeg-static@^5.3.0 ffprobe-static@^3.1.0
+
+      - name: Build StudyStream frontend, backend & native media binaries
+        run: |
+          npm run build
+          npm run build:server
+          npm run build:bins
+          node -e '
+            const fs = require("fs");
+            if (!fs.existsSync("electron/main.cjs") || !fs.existsSync("dist-server/server.cjs")) {
+              throw new Error("Missing required desktop entry bundles before packaging.");
+            }
+          '
+
+      - name: Package macOS .dmg installers (Apple Silicon + Intel)
+        run: |
+          npx electron-builder --mac dir --config electron-builder.yml --arm64 --x64
+          for app_path in release/mac*/StudyStream.app; do
+            if [ -d "$app_path" ]; then
+              arch_dir="$(basename "$(dirname "$app_path")")"
+              arch_label="${arch_dir#mac-}"
+              if [ "$arch_label" = "mac" ]; then arch_label="x64"; fi
+              dmg_target="release/StudyStream-1.0.0-${arch_label}.dmg"
+              stage_dir="$(mktemp -d /tmp/studystream-dmg.XXXXXX)"
+              cp -R "$app_path" "$stage_dir/StudyStream.app"
+              ln -s /Applications "$stage_dir/Applications"
+              echo "Generating $dmg_target using native hdiutil..."
+              hdiutil create -volname "StudyStream" -srcfolder "$stage_dir" -ov -format UDZO "$dmg_target"
+              rm -rf "$stage_dir"
+            fi
+          done
+
+      - name: Upload macOS .dmg artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: StudyStream-macOS-DMG
+          path: |
+            release/*.dmg
+            release/*.zip
+
+  build-windows-exe:
+    name: Build Windows (.exe)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - name: Install app dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Install Electron 35, electron-builder & static FFmpeg/FFprobe
+        run: npm install --no-save --legacy-peer-deps electron@^35.0.0 electron-builder@^26.0.0 ffmpeg-static@^5.3.0 ffprobe-static@^3.1.0
+
+      - name: Build StudyStream frontend, backend & native media binaries
+        run: |
+          npm run build
+          npm run build:server
+          npm run build:bins
+          node -e '
+            const fs = require("fs");
+            if (!fs.existsSync("electron/main.cjs") || !fs.existsSync("dist-server/server.cjs")) {
+              throw new Error("Missing required desktop entry bundles before packaging.");
+            }
+          '
+
+      - name: Package Windows .exe installers (Setup + Portable)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --win nsis portable --config electron-builder.yml --x64
+
+      - name: Upload Windows .exe artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: StudyStream-Windows-EXE
+          path: release/*.exe

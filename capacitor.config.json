@@ -1,0 +1,12 @@
+{
+  "appId": "com.studystream.app",
+  "appName": "StudyStream",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": false,
+    "adjustMarginsForEdgeToEdge": "force"
+  },
+  "ios": {
+    "contentInset": "automatic"
+  }
+}

@@ -1,0 +1,1219 @@
+import {
+  AlertCircle,
+  ArrowRight,
+  Camera,
+  CheckCircle2,
+  Download,
+  Film,
+  HardDrive,
+  Link2,
+  ListOrdered,
+  Loader2,
+  Plus,
+  Scissors,
+  ShieldCheck,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { api } from '../lib/api';
+import {
+  downloadFileSafely,
+  downloadJobArchiveSafely,
+  type DownloadProgress,
+} from '../lib/download';
+import {
+  extractChaptersFromDescription,
+  formatBytes,
+  formatDuration,
+  parseTimestamp,
+} from '../lib/media-utils';
+import type {
+  ChapterMark,
+  Course,
+  MediaFileItem,
+  MediaJob,
+  UserSettings,
+  YouTubeMetadata,
+} from '../lib/types';
+import { validateMediaUrl } from '../lib/validation';
+import { MediaImage } from './MediaImage';
+
+interface TrimSplitViewProps {
+  files: MediaFileItem[];
+  courses: Course[];
+  settings: UserSettings;
+  jobs: MediaJob[];
+  prefillCourseSplit?: { metadata: YouTubeMetadata; chapters: ChapterMark[] } | null;
+  onJobQueued: (job: MediaJob) => void;
+  onRefreshFiles: () => void;
+  onUpdateSettings: (patch: Partial<UserSettings>) => Promise<void> | void;
+  onOpenCourse: (courseId: string) => void;
+  onNotify: (msg: string, tone?: 'info' | 'error') => void;
+}
+
+const SAMPLE_TIMESTAMPS = `00:00 Introduction & Partial Failure
+00:04 Quorum Replication Model
+00:08 Deterministic State Machines
+00:12 Recovery & Summary`;
+
+function TimestampInput({
+  valueSeconds,
+  ariaLabel,
+  id,
+  onCommit,
+  className = '',
+}: {
+  valueSeconds: number;
+  ariaLabel?: string;
+  id?: string;
+  onCommit: (seconds: number) => void;
+  className?: string;
+}) {
+  const [text, setText] = useState(formatDuration(valueSeconds));
+
+  useEffect(() => {
+    setText(formatDuration(valueSeconds));
+  }, [valueSeconds]);
+
+  function commit() {
+    const parsed = parseTimestamp(text);
+    if (parsed !== null && parsed >= 0) {
+      onCommit(parsed);
+      setText(formatDuration(parsed));
+    } else {
+      setText(formatDuration(valueSeconds));
+    }
+  }
+
+  return (
+    <input
+      id={id}
+      type="text"
+      inputMode="numeric"
+      aria-label={ariaLabel}
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commit();
+        }
+      }}
+      className={className}
+    />
+  );
+}
+
+export function TrimSplitView({
+  files,
+  courses,
+  settings,
+  jobs,
+  prefillCourseSplit,
+  onJobQueued,
+  onRefreshFiles,
+  onUpdateSettings,
+  onOpenCourse,
+  onNotify,
+}: TrimSplitViewProps) {
+  const videoFiles = files.filter((f) => f.kind === 'video' || f.kind === 'audio');
+  const [sourceType, setSourceType] = useState<'youtube' | 'local'>(
+    prefillCourseSplit ? 'youtube' : 'youtube'
+  );
+  const [sourceFilename, setSourceFilename] = useState(
+    videoFiles[0]?.filename || 'sample_distributed_systems.mp4'
+  );
+  const [uploadingLocal, setUploadingLocal] = useState(false);
+  const [activeTab, setActiveTab] = useState<'trim' | 'split'>('split');
+
+  // YouTube source state
+  const [ytUrl, setYtUrl] = useState(prefillCourseSplit?.metadata.url || '');
+  const [ytMeta, setYtMeta] = useState<YouTubeMetadata | null>(
+    prefillCourseSplit?.metadata || null
+  );
+  const [loadingYt, setLoadingYt] = useState(false);
+  const [ytSplitFormat, setYtSplitFormat] = useState<'video' | 'audio'>('video');
+  const [personalUseConfirmed, setPersonalUseConfirmed] = useState(
+    settings.complianceAcknowledged
+  );
+  const [activeSplitJobId, setActiveSplitJobId] = useState<string | null>(null);
+  const [downloadProg, setDownloadProg] = useState<DownloadProgress | null>(null);
+
+  // Trim & GIF state (local file)
+  const [startSeconds, setStartSeconds] = useState(0);
+  const [endSeconds, setEndSeconds] = useState(6);
+  const [trimFormat, setTrimFormat] = useState<'mp4' | 'mp3' | 'webm' | 'gif'>('mp4');
+  const [gifFps, setGifFps] = useState(12);
+  const [thumbTime, setThumbTime] = useState(2);
+
+  // Split & Lesson Mode state
+  const [splitMode, setSplitMode] = useState<'chapters' | 'fixed'>('chapters');
+  const [descriptionInput, setDescriptionInput] = useState(
+    prefillCourseSplit
+      ? prefillCourseSplit.chapters
+          .map((c) => `${formatDuration(c.startSeconds)} - ${c.title}`)
+          .join('\n')
+      : SAMPLE_TIMESTAMPS
+  );
+  const [chapters, setChapters] = useState<ChapterMark[]>(() =>
+    prefillCourseSplit?.chapters.length
+      ? prefillCourseSplit.chapters
+      : extractChaptersFromDescription(SAMPLE_TIMESTAMPS, 16)
+  );
+  const [fixedSeconds, setFixedSeconds] = useState(300);
+  const [lessonMode, setLessonMode] = useState(true);
+  const [targetCourseId, setTargetCourseId] = useState('');
+  const [newCourseTitle, setNewCourseTitle] = useState(
+    prefillCourseSplit?.metadata.title || 'Distributed Systems — Split Course'
+  );
+  const [moduleTitle, setModuleTitle] = useState('Module 1: Auto-Split Lessons');
+
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPersonalUseConfirmed(settings.complianceAcknowledged);
+  }, [settings.complianceAcknowledged]);
+
+  // Apply transferred course from DownloaderView
+  useEffect(() => {
+    if (prefillCourseSplit) {
+      setSourceType('youtube');
+      setActiveTab('split');
+      setSplitMode('chapters');
+      setYtUrl(prefillCourseSplit.metadata.url);
+      setYtMeta(prefillCourseSplit.metadata);
+      setChapters(prefillCourseSplit.chapters);
+      setDescriptionInput(
+        prefillCourseSplit.chapters
+          .map((c) => `${formatDuration(c.startSeconds)} - ${c.title}`)
+          .join('\n')
+      );
+      setNewCourseTitle(prefillCourseSplit.metadata.title);
+      setModuleTitle(`Module 1: ${prefillCourseSplit.chapters.length} Course Lessons`);
+    }
+  }, [prefillCourseSplit]);
+
+  async function handleFetchYouTubeChapters(e?: React.FormEvent, overrideUrl?: string) {
+    e?.preventDefault();
+    const target = (overrideUrl ?? ytUrl).trim();
+    const check = validateMediaUrl(target);
+    if (!check.valid) {
+      setError(check.error || 'Please paste a valid public video URL.');
+      return;
+    }
+    setError(null);
+    setLoadingYt(true);
+    try {
+      const meta = await api.fetchYouTubeMetadata(target);
+      setYtMeta(meta);
+      setNewCourseTitle(meta.title);
+      if (meta.chapters.length > 0) {
+        setChapters(meta.chapters);
+        setDescriptionInput(
+          meta.chapters.map((c) => `${formatDuration(c.startSeconds)} - ${c.title}`).join('\n')
+        );
+        setModuleTitle(`Module 1: ${meta.chapters.length} Course Lessons`);
+        onNotify(`Loaded ${meta.chapters.length} exact chapters from "${meta.title}".`);
+      } else {
+        setChapters([]);
+        setDescriptionInput(meta.description || '');
+        onNotify('Video loaded. No official chapters found — paste description timestamps below.');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to fetch YouTube chapters.');
+    } finally {
+      setLoadingYt(false);
+    }
+  }
+
+  function handleAutoDetectChapters() {
+    const durationHint = sourceType === 'youtube' ? ytMeta?.durationSeconds || 3600 : 3600;
+    const detected = extractChaptersFromDescription(descriptionInput, durationHint);
+    if (detected.length === 0) {
+      setError(
+        'No timestamps found. Format lines like "0:00:00 - Lesson 1" or "07:57 Lesson 2".'
+      );
+      return;
+    }
+    setError(null);
+    setChapters(detected);
+    setModuleTitle(`Module 1: ${detected.length} Course Lessons`);
+    onNotify(`Detected ${detected.length} ordered chapters from timestamps.`);
+  }
+
+  function handleAddChapter() {
+    const lastEnd = chapters[chapters.length - 1]?.endSeconds ?? 0;
+    setChapters((prev) => [
+      ...prev,
+      {
+        id: `ch_${Date.now()}`,
+        title: `Lesson ${prev.length + 1}`,
+        startSeconds: lastEnd,
+        endSeconds: lastEnd + 300,
+      },
+    ]);
+  }
+
+  async function handleTrimSubmit() {
+    setError(null);
+    if (endSeconds <= startSeconds) {
+      setError('End time must be greater than start time.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await api.trimMedia({
+        sourceFilename,
+        startSeconds,
+        endSeconds,
+        outputFormat: trimFormat,
+        fps: trimFormat === 'gif' ? gifFps : undefined,
+      });
+      onJobQueued(res.job);
+      onNotify(
+        trimFormat === 'gif'
+          ? `GIF export queued (${formatDuration(startSeconds)} – ${formatDuration(endSeconds)}).`
+          : `Trim job queued (${formatDuration(startSeconds)} – ${formatDuration(endSeconds)}).`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Trim request failed.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleExtractThumb() {
+    setError(null);
+    try {
+      const res = await api.extractThumbnail({
+        sourceFilename,
+        timestampSeconds: thumbTime,
+      });
+      onJobQueued(res.job);
+      onNotify(`Thumbnail extraction queued at ${formatDuration(thumbTime)}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Thumbnail extraction failed.');
+    }
+  }
+
+  async function handleSplitSubmit() {
+    setError(null);
+
+    if (sourceType === 'youtube') {
+      const check = validateMediaUrl(ytUrl);
+      if (!check.valid) {
+        setError(check.error || 'Paste and fetch a supported video course URL first.');
+        return;
+      }
+      if (!personalUseConfirmed) {
+        setError('Please confirm permitted personal use before splitting an online course.');
+        return;
+      }
+      if (chapters.length === 0) {
+        setError('Fetch or paste at least one chapter before splitting.');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        const res = await api.splitYouTubeCourse({
+          url: ytUrl.trim(),
+          mode: ytSplitFormat,
+          videoQuality: settings.defaultVideoQuality,
+          audioBitrate: settings.defaultAudioBitrate,
+          audioCodec: settings.defaultAudioCodec,
+          courseId: targetCourseId || undefined,
+          courseTitle: targetCourseId ? undefined : newCourseTitle.trim() || ytMeta?.title,
+          moduleTitle: moduleTitle.trim() || `Course Lessons (${chapters.length} Parts)`,
+          chapters: chapters.map((c) => ({
+            title: c.title.trim() || 'Untitled Lesson',
+            startSeconds: c.startSeconds,
+            endSeconds: Math.max(c.startSeconds + 1, c.endSeconds),
+          })),
+          personalUseConfirmed: true,
+        });
+        setActiveSplitJobId(res.job.id);
+        onJobQueued(res.job);
+        onNotify(`Splitting ${chapters.length} YouTube lessons into your Course Library.`);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'YouTube course split failed.');
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    if (splitMode === 'chapters' && chapters.length === 0) {
+      setError('Detect or add at least one chapter before splitting.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await api.splitMedia({
+        sourceFilename,
+        mode: splitMode,
+        chapters:
+          splitMode === 'chapters'
+            ? chapters.map((c) => ({
+                title: c.title,
+                startSeconds: c.startSeconds,
+                endSeconds: Math.max(c.startSeconds + 1, c.endSeconds),
+              }))
+            : undefined,
+        segmentLengthSeconds: splitMode === 'fixed' ? fixedSeconds : undefined,
+        lessonMode,
+        courseId: targetCourseId || undefined,
+        courseTitle: targetCourseId ? undefined : newCourseTitle,
+        moduleTitle,
+      });
+      setActiveSplitJobId(res.job.id);
+      onJobQueued(res.job);
+      onNotify(
+        lessonMode
+          ? 'Lesson Mode split queued — numbered lessons will appear in your Course Library.'
+          : 'Segment split queued via FFmpeg.'
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Split request failed.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const activeSplitJob = activeSplitJobId
+    ? jobs.find((j) => j.id === activeSplitJobId) || null
+    : null;
+  const createdCourseId =
+    typeof activeSplitJob?.payload?.createdCourseId === 'string'
+      ? activeSplitJob.payload.createdCourseId
+      : undefined;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+            Trim, Split &amp; Lesson Studio
+          </h1>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+            Split any long YouTube course directly by its chapters, or trim local media files into
+            clips, GIFs, thumbnails, and lessons.
+          </p>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="Editing mode"
+          className="inline-flex items-center p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/90 shrink-0"
+        >
+          <button
+            role="tab"
+            type="button"
+            aria-selected={activeTab === 'split'}
+            onClick={() => setActiveTab('split')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeTab === 'split'
+                ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            <ListOrdered className="w-3.5 h-3.5" aria-hidden="true" />
+            Chapter Split &amp; Lesson Mode
+          </button>
+          <button
+            role="tab"
+            type="button"
+            aria-selected={activeTab === 'trim'}
+            onClick={() => {
+              setActiveTab('trim');
+              setSourceType('local');
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeTab === 'trim'
+                ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            <Scissors className="w-3.5 h-3.5" aria-hidden="true" />
+            Trim, GIF &amp; Thumbnail
+          </button>
+        </div>
+      </div>
+
+      {/* Source Selector Card: YouTube Course URL vs Local File */}
+      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 space-y-5">
+        {activeTab === 'split' && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+              <button
+                type="button"
+                onClick={() => setSourceType('youtube')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                  sourceType === 'youtube'
+                    ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
+                YouTube Course URL
+              </button>
+              <button
+                type="button"
+                onClick={() => setSourceType('local')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                  sourceType === 'local'
+                    ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <HardDrive className="w-3.5 h-3.5" aria-hidden="true" />
+                Local Media File
+              </button>
+            </div>
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              {sourceType === 'youtube'
+                ? 'Automatically reads official YouTube chapters & description timestamps'
+                : 'Splits any downloaded or uploaded local video/audio file'}
+            </span>
+          </div>
+        )}
+
+        {sourceType === 'youtube' && activeTab === 'split' ? (
+          <div className="space-y-4">
+            <form
+              onSubmit={(e) => void handleFetchYouTubeChapters(e)}
+              className="flex flex-col sm:flex-row gap-3"
+            >
+              <input
+                type="url"
+                aria-label="YouTube course URL to split"
+                value={ytUrl}
+                onChange={(e) => setYtUrl(e.target.value)}
+                onPaste={(e) => {
+                  const pasted = e.clipboardData.getData('text').trim();
+                  if (validateMediaUrl(pasted).valid) {
+                    setTimeout(() => void handleFetchYouTubeChapters(undefined, pasted), 50);
+                  }
+                }}
+                placeholder="Paste a video URL (YouTube, Vimeo, TikTok, Instagram, Facebook, Snapchat...)"
+                className="flex-1 px-4 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+              <button
+                type="submit"
+                disabled={loadingYt}
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {loadingYt && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+                {loadingYt ? 'Fetching Chapters...' : 'Fetch Video Chapters'}
+              </button>
+            </form>
+
+            {ytMeta && (
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 flex flex-col sm:flex-row items-start sm:items-center gap-4">
+                <div className="w-36 aspect-video rounded-lg overflow-hidden bg-slate-200 dark:bg-slate-800 shrink-0">
+                  <MediaImage
+                    src={ytMeta.thumbnail}
+                    alt={ytMeta.title}
+                    className="w-full h-full object-cover"
+                    fallbackTitle={ytMeta.title}
+                  />
+                </div>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p
+                    dir="auto"
+                    className="text-sm font-bold text-slate-900 dark:text-white leading-snug"
+                  >
+                    {ytMeta.title}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                    {ytMeta.channel} · Duration {formatDuration(ytMeta.durationSeconds)} ·{' '}
+                    <span className="font-semibold text-blue-600 dark:text-blue-400">
+                      {chapters.length} chapters loaded
+                    </span>
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs">
+              <div className="flex items-center gap-2 text-slate-600 dark:text-slate-400">
+                <ShieldCheck
+                  className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0"
+                  aria-hidden="true"
+                />
+                <span>Permitted personal study or permissive-license content only.</span>
+              </div>
+              <label className="inline-flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-200 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={personalUseConfirmed}
+                  onChange={(e) => {
+                    setPersonalUseConfirmed(e.target.checked);
+                    void onUpdateSettings({ complianceAcknowledged: e.target.checked });
+                  }}
+                  className="w-4 h-4 rounded border-slate-300 text-blue-600"
+                />
+                <span>I confirm permitted personal use</span>
+              </label>
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+            <div className="lg:col-span-5 space-y-3">
+              <label
+                htmlFor="trim-source-select"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+              >
+                Active Local Media File
+              </label>
+              <div className="flex items-center gap-2">
+                <select
+                  id="trim-source-select"
+                  value={sourceFilename}
+                  onChange={(e) => setSourceFilename(e.target.value)}
+                  className="flex-1 min-w-0 px-3 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
+                >
+                  {videoFiles.map((f) => (
+                    <option key={f.filename} value={f.filename}>
+                      {f.filename}
+                    </option>
+                  ))}
+                </select>
+                {videoFiles.some((f) => f.filename === sourceFilename) && (
+                  <button
+                    type="button"
+                    aria-label={`Delete media file ${sourceFilename}`}
+                    title={`Delete ${sourceFilename}`}
+                    onClick={() => {
+                      const deleting = sourceFilename;
+                      void (async () => {
+                        try {
+                          await api.deleteFile(deleting);
+                          const remaining = videoFiles.filter((f) => f.filename !== deleting);
+                          setSourceFilename(remaining[0]?.filename || '');
+                          onRefreshFiles();
+                          onNotify(`Deleted ${deleting}.`);
+                        } catch (err) {
+                          onNotify(
+                            err instanceof Error ? err.message : `Could not delete ${deleting}.`,
+                            'error'
+                          );
+                        }
+                      })();
+                    }}
+                    className="p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 shrink-0 transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+              <label className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-xl border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer">
+                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{uploadingLocal ? 'Uploading...' : 'Upload Local Video (.mp4 / .mkv / .mov)'}</span>
+                <input
+                  type="file"
+                  accept="video/*,audio/*"
+                  className="sr-only"
+                  disabled={uploadingLocal}
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    setUploadingLocal(true);
+                    setError(null);
+                    try {
+                      const uploaded = await api.uploadMedia(file);
+                      setSourceFilename(uploaded.filename);
+                      onRefreshFiles();
+                      onNotify(`Uploaded "${uploaded.filename}" — ready to split via FFmpeg.`);
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : 'Upload failed.');
+                    } finally {
+                      setUploadingLocal(false);
+                      e.target.value = '';
+                    }
+                  }}
+                />
+              </label>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Upload any local course video to split it into real full-length MP4 lessons using
+                your fetched chapters below.
+              </p>
+            </div>
+
+            <div className="lg:col-span-7">
+              {sourceFilename.endsWith('.mp3') || sourceFilename.endsWith('.wav') ? (
+                <div className="p-5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <audio
+                    controls
+                    src={`/api/files/${encodeURIComponent(sourceFilename)}`}
+                    className="w-full"
+                  />
+                </div>
+              ) : (
+                <div className="aspect-video max-h-[240px] rounded-xl overflow-hidden bg-slate-950">
+                  <video
+                    key={sourceFilename}
+                    controls
+                    src={`/api/files/${encodeURIComponent(sourceFilename)}`}
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Inline Live Split Progress Banner */}
+      {activeSplitJob && (
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-blue-500/40 p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {activeSplitJob.status === 'completed' ? (
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              ) : (
+                <Loader2 className="w-5 h-5 text-blue-600 animate-spin shrink-0" />
+              )}
+              <div className="min-w-0">
+                <p dir="auto" className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                  {activeSplitJob.title}
+                </p>
+                <p dir="auto" className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                  {activeSplitJob.error || activeSplitJob.stage}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <span className="font-mono text-xs font-semibold tabular-nums">
+                {activeSplitJob.progress}%
+              </span>
+              {activeSplitJob.status === 'completed' && activeSplitJob.outputFilename && (
+                <button
+                  type="button"
+                  disabled={Boolean(downloadProg)}
+                  onClick={() => {
+                    if (downloadProg) return;
+                    const isMulti =
+                      activeSplitJob.outputFiles && activeSplitJob.outputFiles.length > 1;
+                    void (async () => {
+                      try {
+                        if (isMulti) {
+                          const res = await downloadJobArchiveSafely(
+                            activeSplitJob.id,
+                            setDownloadProg
+                          );
+                          onNotify(
+                            `Saved ${res.filename} (${formatBytes(res.sizeBytes)} across ${res.fileCount} files).`
+                          );
+                        } else {
+                          const fname = activeSplitJob.outputFilename!;
+                          const res = await downloadFileSafely(
+                            `/api/files/${encodeURIComponent(fname)}?download=1`,
+                            fname,
+                            setDownloadProg
+                          );
+                          onNotify(`Saved ${res.filename} (${formatBytes(res.sizeBytes)}).`);
+                        }
+                      } catch (err) {
+                        onNotify(
+                          err instanceof Error ? err.message : 'Download failed.',
+                          'error'
+                        );
+                      } finally {
+                        setDownloadProg(null);
+                      }
+                    })();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer disabled:opacity-75"
+                >
+                  {downloadProg ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  {downloadProg
+                    ? downloadProg.phase === 'preparing'
+                      ? 'Preparing ZIP...'
+                      : downloadProg.phase === 'downloading'
+                        ? `Downloading ${downloadProg.percent}%`
+                        : 'Saving...'
+                    : activeSplitJob.outputFiles && activeSplitJob.outputFiles.length > 1
+                      ? `Download All (${activeSplitJob.outputFiles.length} .zip)`
+                      : 'Download Split Pack (.zip)'}
+                </button>
+              )}
+              {activeSplitJob.status === 'completed' && createdCourseId && (
+                <button
+                  type="button"
+                  onClick={() => onOpenCourse(createdCourseId)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
+                >
+                  Open Course in Library
+                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </div>
+          {typeof activeSplitJob.payload?.downloadNotice === 'string' && (
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              {activeSplitJob.payload.downloadNotice}
+            </p>
+          )}
+          <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all duration-300 ${
+                activeSplitJob.status === 'completed' ? 'bg-emerald-600' : 'bg-blue-600'
+              }`}
+              style={{ width: `${activeSplitJob.progress}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      {error && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300"
+        >
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {activeTab === 'trim' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-8 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 space-y-5">
+            <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+              Trim Segment or Export GIF
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label
+                  htmlFor="trim-start"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  Start Time (MM:SS or H:MM:SS)
+                </label>
+                <TimestampInput
+                  id="trim-start"
+                  valueSeconds={startSeconds}
+                  onCommit={setStartSeconds}
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="trim-end"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  End Time (MM:SS or H:MM:SS)
+                </label>
+                <TimestampInput
+                  id="trim-end"
+                  valueSeconds={endSeconds}
+                  onCommit={setEndSeconds}
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="trim-format"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  Output Format
+                </label>
+                <select
+                  id="trim-format"
+                  value={trimFormat}
+                  onChange={(e) => setTrimFormat(e.target.value as 'mp4' | 'mp3' | 'webm' | 'gif')}
+                  className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
+                >
+                  <option value="mp4">MP4 Video Clip</option>
+                  <option value="mp3">MP3 Audio Clip</option>
+                  <option value="webm">WEBM Clip</option>
+                  <option value="gif">Animated GIF (Palette Optimized)</option>
+                </select>
+              </div>
+            </div>
+
+            {trimFormat === 'gif' && (
+              <div className="max-w-xs">
+                <label
+                  htmlFor="gif-fps"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  GIF Frame Rate ({gifFps} FPS)
+                </label>
+                <input
+                  id="gif-fps"
+                  type="range"
+                  min={6}
+                  max={24}
+                  value={gifFps}
+                  onChange={(e) => setGifFps(Number(e.target.value))}
+                  className="w-full accent-blue-600"
+                />
+              </div>
+            )}
+
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
+              <span className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                Clip length: {formatDuration(Math.max(0, endSeconds - startSeconds))}
+              </span>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleTrimSubmit()}
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+              >
+                <Film className="w-4 h-4" aria-hidden="true" />
+                {trimFormat === 'gif' ? 'Create GIF' : 'Export Trimmed Clip'}
+              </button>
+            </div>
+          </div>
+
+          <div className="lg:col-span-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 space-y-4">
+            <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+              Thumbnail Extraction
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              Capture a crisp JPEG frame at any timestamp for course cards or study notes.
+            </p>
+            <div>
+              <label
+                htmlFor="thumb-ts"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Frame Timestamp (MM:SS)
+              </label>
+              <TimestampInput
+                id="thumb-ts"
+                valueSeconds={thumbTime}
+                onCommit={setThumbTime}
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleExtractThumb()}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 cursor-pointer"
+            >
+              <Camera className="w-4 h-4" aria-hidden="true" />
+              Extract Thumbnail (.jpg)
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Left: Timestamps & Lesson Mode config */}
+          <div className="lg:col-span-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                Split Strategy
+              </h2>
+              {sourceType === 'local' && (
+                <div className="inline-flex p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setSplitMode('chapters')}
+                    className={`px-2.5 py-1 text-xs font-semibold rounded-md cursor-pointer ${
+                      splitMode === 'chapters'
+                        ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-xs'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    Chapters
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSplitMode('fixed')}
+                    className={`px-2.5 py-1 text-xs font-semibold rounded-md cursor-pointer ${
+                      splitMode === 'fixed'
+                        ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-xs'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    Fixed Length
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {sourceType === 'youtube' || splitMode === 'chapters' ? (
+              <div className="space-y-3">
+                <label
+                  htmlFor="yt-desc-timestamps"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400"
+                >
+                  Paste or Edit YouTube Description Timestamps
+                </label>
+                <textarea
+                  id="yt-desc-timestamps"
+                  dir="auto"
+                  rows={7}
+                  value={descriptionInput}
+                  onChange={(e) => setDescriptionInput(e.target.value)}
+                  placeholder={`0:00:00 - Lesson 1: Introduction\n0:07:57 - Lesson 2: Types of ML`}
+                  className="w-full p-3 text-xs font-mono rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
+                />
+                <button
+                  type="button"
+                  onClick={handleAutoDetectChapters}
+                  className="w-full px-4 py-2 text-xs font-semibold rounded-xl border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  Auto-Detect Chapters from Timestamps
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <label
+                  htmlFor="fixed-len"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400"
+                >
+                  Segment Length (seconds)
+                </label>
+                <input
+                  id="fixed-len"
+                  type="number"
+                  min={5}
+                  max={3600}
+                  value={fixedSeconds}
+                  onChange={(e) => setFixedSeconds(Number(e.target.value))}
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
+                />
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Long videos will be divided evenly into numbered segments of {formatDuration(fixedSeconds)} each.
+                </p>
+              </div>
+            )}
+
+            {/* Lesson Mode Configuration */}
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+              {sourceType === 'local' && (
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={lessonMode}
+                    onChange={(e) => setLessonMode(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 text-blue-600"
+                  />
+                  <div>
+                    <span className="text-sm font-semibold text-slate-900 dark:text-white">
+                      Enable Lesson Mode
+                    </span>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Turns every split segment into a named, numbered lesson in your Course Library.
+                    </p>
+                  </div>
+                </label>
+              )}
+
+              {(sourceType === 'youtube' || lessonMode) && (
+                <div className="space-y-2.5 pt-1">
+                  {sourceType === 'youtube' && (
+                    <div>
+                      <label
+                        htmlFor="yt-split-fmt"
+                        className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                      >
+                        Output Format
+                      </label>
+                      <select
+                        id="yt-split-fmt"
+                        value={ytSplitFormat}
+                        onChange={(e) => setYtSplitFormat(e.target.value as 'video' | 'audio')}
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
+                      >
+                        <option value="video">Video Lessons (MP4)</option>
+                        <option value="audio">Audio Lessons (MP3)</option>
+                      </select>
+                    </div>
+                  )}
+                  <div>
+                    <label
+                      htmlFor="lesson-target-course"
+                      className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                    >
+                      Destination Course
+                    </label>
+                    <select
+                      id="lesson-target-course"
+                      value={targetCourseId}
+                      onChange={(e) => setTargetCourseId(e.target.value)}
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
+                    >
+                      <option value="">Create New Course</option>
+                      {courses.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          Add module to: {c.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {!targetCourseId && (
+                    <div>
+                      <label
+                        htmlFor="new-course-name"
+                        className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                      >
+                        New Course Title
+                      </label>
+                      <input
+                        id="new-course-name"
+                        type="text"
+                        dir="auto"
+                        value={newCourseTitle}
+                        onChange={(e) => setNewCourseTitle(e.target.value)}
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
+                      />
+                    </div>
+                  )}
+                  <div>
+                    <label
+                      htmlFor="module-name"
+                      className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                    >
+                      Module Name
+                    </label>
+                    <input
+                      id="module-name"
+                      type="text"
+                      dir="auto"
+                      value={moduleTitle}
+                      onChange={(e) => setModuleTitle(e.target.value)}
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Right: Ordered Lesson / Chapter Preview List */}
+          <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 flex flex-col justify-between space-y-5">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                    Ordered Lessons Preview ({chapters.length})
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Edit lesson names or H:MM:SS timestamps before splitting.
+                  </p>
+                </div>
+                {(sourceType === 'youtube' || splitMode === 'chapters') && (
+                  <button
+                    type="button"
+                    onClick={handleAddChapter}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                    Add Chapter
+                  </button>
+                )}
+              </div>
+
+              {sourceType === 'youtube' || splitMode === 'chapters' ? (
+                <div className="space-y-2 max-h-[440px] overflow-y-auto pr-1">
+                  {chapters.map((ch, idx) => {
+                    const clipLen = Math.max(1, ch.endSeconds - ch.startSeconds);
+                    return (
+                      <div
+                        key={ch.id}
+                        className="p-3 rounded-xl border border-slate-200/70 dark:border-slate-800 flex flex-wrap sm:flex-nowrap items-center gap-2.5"
+                      >
+                        <span className="font-mono text-xs font-semibold text-blue-600 dark:text-blue-400 tabular-nums w-6 shrink-0">
+                          {String(idx + 1).padStart(2, '0')}.
+                        </span>
+                        <input
+                          type="text"
+                          dir="auto"
+                          aria-label={`Lesson ${idx + 1} title`}
+                          value={ch.title}
+                          onChange={(e) =>
+                            setChapters((prev) =>
+                              prev.map((item) =>
+                                item.id === ch.id ? { ...item, title: e.target.value } : item
+                              )
+                            )
+                          }
+                          className="flex-1 min-w-[160px] px-2.5 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
+                        />
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <TimestampInput
+                            valueSeconds={ch.startSeconds}
+                            ariaLabel={`Lesson ${idx + 1} start timestamp`}
+                            onCommit={(secs) =>
+                              setChapters((prev) =>
+                                prev.map((item) =>
+                                  item.id === ch.id ? { ...item, startSeconds: secs } : item
+                                )
+                              )
+                            }
+                            className="w-[72px] px-2 py-1.5 text-xs font-mono tabular-nums text-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
+                          />
+                          <span className="text-xs text-slate-400">–</span>
+                          <TimestampInput
+                            valueSeconds={ch.endSeconds}
+                            ariaLabel={`Lesson ${idx + 1} end timestamp`}
+                            onCommit={(secs) =>
+                              setChapters((prev) =>
+                                prev.map((item) =>
+                                  item.id === ch.id ? { ...item, endSeconds: secs } : item
+                                )
+                              )
+                            }
+                            className="w-[72px] px-2 py-1.5 text-xs font-mono tabular-nums text-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
+                          />
+                          <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums w-11 text-right">
+                            {formatDuration(clipLen)}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={`Remove chapter ${ch.title}`}
+                          onClick={() =>
+                            setChapters((prev) => prev.filter((item) => item.id !== ch.id))
+                          }
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="p-5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/70 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
+                  FFmpeg will probe{' '}
+                  <span className="font-mono text-slate-900 dark:text-white">{sourceFilename}</span>{' '}
+                  and divide it into sequential {formatDuration(fixedSeconds)} lessons automatically.
+                </div>
+              )}
+            </div>
+
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleSplitSubmit()}
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+              >
+                <Scissors className="w-4 h-4" aria-hidden="true" />
+                {submitting
+                  ? 'Splitting via FFmpeg...'
+                  : sourceType === 'youtube'
+                    ? `Split YouTube Course into ${chapters.length} Lessons`
+                    : lessonMode
+                      ? 'Split into Ordered Lessons'
+                      : 'Split Video Segments'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
