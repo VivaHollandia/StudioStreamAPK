@@ -1613,19 +1613,33 @@ export function DownloaderView({
                   >
                     View active jobs in Queue Manager
                   </button>
-                  <button
-                    type="button"
-                    disabled={submitting}
-                    onClick={() => void handleStartDownload()}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <Download className="w-4 h-4" aria-hidden="true" />
-                    {submitting
-                      ? 'Queueing...'
-                      : subMode === 'music'
-                        ? 'Download Music Track'
-                        : 'Download Full Video'}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {onOpenOnPhoneDownloader && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenOnPhoneDownloader(videoMeta?.url || url.trim() || undefined)}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Smartphone className="w-4 h-4" aria-hidden="true" />
+                        Download on Phone (No Cookies)
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => void handleStartDownload()}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Download className="w-4 h-4" aria-hidden="true" />
+                      {submitting
+                        ? 'Queueing...'
+                        : onOpenOnPhoneDownloader
+                          ? 'Save to Cloud Library'
+                          : subMode === 'music'
+                            ? 'Download Music Track'
+                            : 'Download Full Video'}
+                    </button>
+                  </div>
                 </div>
               </div>
             )}

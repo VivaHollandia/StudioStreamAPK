@@ -37,10 +37,20 @@ jobs:
         uses: android-actions/setup-android@v4
 
       - name: Install web dependencies
-        run: npm install --legacy-peer-deps
+        run: |
+          for attempt in 1 2 3; do
+            npm install --legacy-peer-deps && break
+            echo "npm install failed (attempt $attempt/3), retrying in 5s..."
+            sleep 5
+          done
 
       - name: Install Capacitor 7 Android tooling
-        run: npm install --no-save --legacy-peer-deps @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
+        run: |
+          for attempt in 1 2 3; do
+            npm install --no-save --legacy-peer-deps @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0 && break
+            echo "Capacitor install failed (attempt $attempt/3), retrying in 5s..."
+            sleep 5
+          done
 
       - name: Configure backend API URL
         env:

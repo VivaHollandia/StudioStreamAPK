@@ -50,6 +50,23 @@ public class StudyStreamDownloaderPlugin extends Plugin {
 
     private static final Object INIT_LOCK = new Object();
     private static volatile boolean engineInitialized = false;
+    private static volatile boolean ytDlpUpdateChecked = false;
+
+    private static final class DownloadAttempt {
+        final String label;
+        final String playerClients;
+        final boolean forceIpv4;
+        final boolean remoteEjs;
+        final boolean simpleFormat;
+
+        DownloadAttempt(String label, String playerClients, boolean forceIpv4, boolean remoteEjs, boolean simpleFormat) {
+            this.label = label;
+            this.playerClients = playerClients;
+            this.forceIpv4 = forceIpv4;
+            this.remoteEjs = remoteEjs;
+            this.simpleFormat = simpleFormat;
+        }
+    }
 
     private static final AtomicReference<StudyStreamDownloaderPlugin> ACTIVE_INSTANCE = new AtomicReference<>();
     private static final AtomicReference<String> PENDING_SHARED_URL = new AtomicReference<>(null);
@@ -91,17 +108,31 @@ public class StudyStreamDownloaderPlugin extends Plugin {
         }
     }
 
-    private void ensureEngineReady(Context appContext) throws Exception {
-        if (engineInitialized) return;
+    private void ensureEngineReady(Context appContext, String processId) throws Exception {
         synchronized (INIT_LOCK) {
-            if (engineInitialized) return;
-            YoutubeDL.getInstance().init(appContext);
-            try {
-                FFmpeg.getInstance().init(appContext);
-            } catch (Throwable t) {
-                Log.w(TAG, "FFmpeg init warning (continuing with core yt-dlp): " + t.getMessage());
+            if (!engineInitialized) {
+                YoutubeDL.getInstance().init(appContext);
+                try {
+                    FFmpeg.getInstance().init(appContext);
+                } catch (Throwable t) {
+                    Log.w(TAG, "FFmpeg init warning (continuing with core yt-dlp): " + t.getMessage());
+                }
+                engineInitialized = true;
             }
-            engineInitialized = true;
+            if (!ytDlpUpdateChecked) {
+                emitProgress(processId, "initializing", 3f, -1L, "Updating on-phone YouTube engine...", null, null);
+                try {
+                    YoutubeDL.getInstance().updateYoutubeDL(appContext, YoutubeDL.UpdateChannel._NIGHTLY);
+                } catch (Throwable nightlyErr) {
+                    Log.w(TAG, "Nightly yt-dlp update failed, trying stable: " + nightlyErr.getMessage());
+                    try {
+                        YoutubeDL.getInstance().updateYoutubeDL(appContext, YoutubeDL.UpdateChannel._STABLE);
+                    } catch (Throwable stableErr) {
+                        Log.w(TAG, "Stable yt-dlp update skipped (using bundled engine): " + stableErr.getMessage());
+                    }
+                }
+                ytDlpUpdateChecked = true;
+            }
         }
     }
 
@@ -187,7 +218,7 @@ public class StudyStreamDownloaderPlugin extends Plugin {
                 }
 
                 emitProgress(processId, "initializing", 2f, -1L, "Preparing on-phone download engine...", null, null);
-                ensureEngineReady(appContext);
+                ensureEngineReady(appContext, processId);
 
                 if (cancelRequested.get()) {
                     emitProgress(processId, "cancelled", 0f, -1L, "Download cancelled.", null, null);
@@ -199,11 +230,7 @@ public class StudyStreamDownloaderPlugin extends Plugin {
                     throw new IOException("Unable to create temporary download folder on phone.");
                 }
 
-                YoutubeDLRequest request = buildDownloadRequest(rawUrl, mode, quality, audioCodec, allowPlaylist, workDir);
                 final AtomicLong lastEmitMs = new AtomicLong(0L);
-
-                emitProgress(processId, "downloading", 4f, -1L, "Connecting directly from your phone...", null, null);
-
                 Function3<Float, Long, String, Unit> progressCallback = new Function3<Float, Long, String, Unit>() {
                     @Override
                     public Unit invoke(Float progress, Long etaInSeconds, String line) {
@@ -228,19 +255,63 @@ public class StudyStreamDownloaderPlugin extends Plugin {
                     }
                 };
 
-                YoutubeDLResponse response = YoutubeDL.getInstance().execute(request, processId, progressCallback);
+                List<DownloadAttempt> attempts = buildDownloadAttempts(rawUrl);
+                YoutubeDLResponse lastResponse = null;
+                Throwable lastError = null;
+                boolean succeeded = false;
 
-                if (cancelRequested.get()) {
-                    emitProgress(processId, "cancelled", 0f, -1L, "Download cancelled.", null, null);
-                    call.reject("Download cancelled by user.");
-                    return;
+                for (int i = 0; i < attempts.size(); i++) {
+                    if (cancelRequested.get()) {
+                        emitProgress(processId, "cancelled", 0f, -1L, "Download cancelled.", null, null);
+                        call.reject("Download cancelled by user.");
+                        return;
+                    }
+
+                    DownloadAttempt attempt = attempts.get(i);
+                    if (i > 0 && countFinishedMediaFiles(workDir) == 0) {
+                        clearWorkDirContents(workDir);
+                    }
+
+                    emitProgress(processId, "downloading", 4f, -1L, attempt.label, null, null);
+                    YoutubeDLRequest request = buildDownloadRequest(
+                            rawUrl, mode, quality, audioCodec, allowPlaylist, workDir, attempt
+                    );
+
+                    try {
+                        lastResponse = YoutubeDL.getInstance().execute(request, processId, progressCallback);
+                        if (cancelRequested.get()) {
+                            emitProgress(processId, "cancelled", 0f, -1L, "Download cancelled.", null, null);
+                            call.reject("Download cancelled by user.");
+                            return;
+                        }
+                        if (countFinishedMediaFiles(workDir) > 0) {
+                            succeeded = true;
+                            break;
+                        }
+                    } catch (Throwable attemptErr) {
+                        if (cancelRequested.get()) {
+                            emitProgress(processId, "cancelled", 0f, -1L, "Download cancelled.", null, null);
+                            call.reject("Download cancelled by user.");
+                            return;
+                        }
+                        lastError = attemptErr;
+                        Log.w(TAG, "Attempt " + (i + 1) + "/" + attempts.size() + " failed: " + attemptErr.getMessage());
+                        if (countFinishedMediaFiles(workDir) > 0) {
+                            succeeded = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (!succeeded && lastError != null) {
+                    throw lastError;
                 }
 
                 emitProgress(processId, "saving", 96f, 0L, "Saving to Download/" + OUTPUT_SUBDIR + "...", null, null);
                 List<String> savedFiles = exportFinishedFiles(appContext, workDir);
 
                 if (savedFiles.isEmpty()) {
-                    String errOut = response != null && response.getErr() != null ? response.getErr().trim() : "";
+                    String errOut = lastResponse != null && lastResponse.getErr() != null ? lastResponse.getErr().trim() : "";
                     String msg = errOut.isEmpty()
                             ? "Download finished without creating a playable media file."
                             : errOut.substring(Math.max(0, errOut.length() - 240));
@@ -290,21 +361,88 @@ public class StudyStreamDownloaderPlugin extends Plugin {
         });
     }
 
+    private boolean isYouTubeUrl(String url) {
+        String lower = url != null ? url.toLowerCase(Locale.ROOT) : "";
+        return lower.contains("youtube.com/")
+                || lower.contains("youtu.be/")
+                || lower.contains("youtube-nocookie.com/")
+                || lower.contains("music.youtube.com/");
+    }
+
+    private List<DownloadAttempt> buildDownloadAttempts(String url) {
+        List<DownloadAttempt> attempts = new ArrayList<>();
+        if (isYouTubeUrl(url)) {
+            // 1. Android VR / TV clients bypass YouTube's web SABR restriction & avoid PO-token 403 on mobile networks
+            attempts.add(new DownloadAttempt(
+                    "Connecting via Android/TV stream client...",
+                    "android_vr,android_sdkless,tv",
+                    true,
+                    false,
+                    false
+            ));
+            // 2. Updated yt-dlp default client with bundled QuickJS + remote EJS challenge solver
+            attempts.add(new DownloadAttempt(
+                    "Retrying with QuickJS YouTube solver...",
+                    null,
+                    true,
+                    true,
+                    false
+            ));
+            // 3. TV / mobile web client without forced IPv4 (supports IPv6-only mobile networks)
+            attempts.add(new DownloadAttempt(
+                    "Retrying via mobile/TV client...",
+                    "tv,mweb,android_vr",
+                    false,
+                    true,
+                    false
+            ));
+            // 4. Progressive single-stream fallback in case DASH/merge is restricted
+            attempts.add(new DownloadAttempt(
+                    "Retrying with compatible direct format...",
+                    "android_vr,ios,mweb",
+                    false,
+                    false,
+                    true
+            ));
+        } else {
+            attempts.add(new DownloadAttempt(
+                    "Connecting directly from your phone...",
+                    null,
+                    false,
+                    false,
+                    false
+            ));
+        }
+        return attempts;
+    }
+
     private YoutubeDLRequest buildDownloadRequest(
             String url,
             String mode,
             String quality,
             String audioCodec,
             boolean allowPlaylist,
-            File workDir
+            File workDir,
+            DownloadAttempt attempt
     ) {
         YoutubeDLRequest request = new YoutubeDLRequest(url);
         request.addOption("--no-mtime");
+        request.addOption("--no-cache-dir");
         request.addOption("--newline");
         request.addOption("--retries", "4");
         request.addOption("--fragment-retries", "4");
         request.addOption("--socket-timeout", "25");
         request.addOption("--restrict-filenames");
+
+        if (attempt.forceIpv4) {
+            request.addOption("--force-ipv4");
+        }
+        if (attempt.remoteEjs) {
+            request.addOption("--remote-components", "ejs:github");
+        }
+        if (attempt.playerClients != null && !attempt.playerClients.isEmpty()) {
+            request.addOption("--extractor-args", "youtube:player_client=" + attempt.playerClients);
+        }
 
         if (allowPlaylist) {
             request.addOption("--yes-playlist");
@@ -322,8 +460,9 @@ public class StudyStreamDownloaderPlugin extends Plugin {
             request.addOption("--audio-quality", "0");
         } else {
             String height = parseMaxHeight(quality);
-            String selector =
-                    "bestvideo[vcodec^=avc1][height<=" + height + "]+bestaudio[acodec^=mp4a]/"
+            String selector = attempt.simpleFormat
+                    ? "best[ext=mp4][height<=" + height + "]/best[height<=" + height + "]/best"
+                    : "bestvideo[vcodec^=avc1][height<=" + height + "]+bestaudio[acodec^=mp4a]/"
                             + "best[ext=mp4][height<=" + height + "]/"
                             + "bestvideo[height<=" + height + "]+bestaudio/"
                             + "best[height<=" + height + "]/"
@@ -332,6 +471,30 @@ public class StudyStreamDownloaderPlugin extends Plugin {
             request.addOption("--merge-output-format", "mp4");
         }
         return request;
+    }
+
+    private int countFinishedMediaFiles(File workDir) {
+        File[] rawFiles = workDir.listFiles();
+        if (rawFiles == null) return 0;
+        int count = 0;
+        for (File file : rawFiles) {
+            if (!file.isFile() || file.length() <= 0) continue;
+            String lower = file.getName().toLowerCase(Locale.ROOT);
+            if (lower.endsWith(".part") || lower.endsWith(".ytdl") || lower.endsWith(".temp")
+                    || lower.endsWith(".webp") || lower.endsWith(".jpg") || lower.endsWith(".json")) {
+                continue;
+            }
+            count++;
+        }
+        return count;
+    }
+
+    private void clearWorkDirContents(File workDir) {
+        File[] children = workDir.listFiles();
+        if (children == null) return;
+        for (File child : children) {
+            deleteRecursive(child);
+        }
     }
 
     private String parseMaxHeight(String quality) {
