@@ -18,6 +18,7 @@ export interface GitHubUpdateCheckResult {
   apkName?: string;
   apkSize?: number;
   noReleasesYet?: boolean;
+  repoNotAccessible?: boolean;
 }
 
 export interface AndroidUpdateProgressEvent {
@@ -38,7 +39,13 @@ interface StudyStreamUpdaterPluginInterface {
   downloadAndInstallUpdate: (options: {
     apkUrl: string;
     fileName?: string;
-  }) => Promise<{ status: 'installing' | 'permission_required'; message?: string; fileName?: string; bytes?: number }>;
+  }) => Promise<{
+    status: 'installing' | 'permission_required' | 'signature_mismatch';
+    message?: string;
+    fileName?: string;
+    savedPath?: string;
+    bytes?: number;
+  }>;
   addListener?: (
     eventName: 'updateProgress',
     listenerFunc: (evt: AndroidUpdateProgressEvent) => void
@@ -54,7 +61,7 @@ interface CapacitorGlobal {
 }
 
 const REPO_STORAGE_KEY = 'studystream_github_releases_repo';
-const FALLBACK_APP_VERSION = '1.1.1';
+const FALLBACK_APP_VERSION = '1.1.2';
 const VALID_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 export function parseGitHubRepo(raw?: string | null): string | null {
@@ -208,30 +215,53 @@ export async function checkForGitHubReleaseUpdate(
 
   // Web / Desktop preview fallback using public GitHub Releases API
   const currentVersion = getBuiltAppVersion();
-  const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
-    headers: { Accept: 'application/vnd.github+json' },
-  });
-  if (res.status === 404) {
-    return {
-      updateAvailable: false,
-      currentVersion,
-      currentVersionCode: 10100,
-      latestVersion: currentVersion,
-      releaseNotes: '',
-      noReleasesYet: true,
-    };
-  }
-  if (!res.ok) {
-    throw new Error(`GitHub Releases returned HTTP ${res.status}`);
-  }
-  const data = (await res.json()) as {
+  const headers = { Accept: 'application/vnd.github+json' };
+  const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, { headers });
+  type GitHubReleasePayload = {
     tag_name?: string;
     name?: string;
     body?: string;
     published_at?: string;
     html_url?: string;
+    draft?: boolean;
     assets?: Array<{ name?: string; browser_download_url?: string; size?: number }>;
   };
+
+  let data: GitHubReleasePayload | null = null;
+  if (res.status === 404) {
+    const repoRes = await fetch(`https://api.github.com/repos/${repo}`, { headers });
+    if (repoRes.status === 404 || repoRes.status === 403 || repoRes.status === 401) {
+      return {
+        updateAvailable: false,
+        currentVersion,
+        currentVersionCode: 10100,
+        latestVersion: currentVersion,
+        releaseNotes: '',
+        repoNotAccessible: true,
+      };
+    }
+    const listRes = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=5`, {
+      headers,
+    });
+    if (listRes.ok) {
+      const list = (await listRes.json()) as GitHubReleasePayload[];
+      data = Array.isArray(list) ? list.find((item) => item && !item.draft) ?? null : null;
+    }
+    if (!data) {
+      return {
+        updateAvailable: false,
+        currentVersion,
+        currentVersionCode: 10100,
+        latestVersion: currentVersion,
+        releaseNotes: '',
+        noReleasesYet: true,
+      };
+    }
+  } else if (!res.ok) {
+    throw new Error(`GitHub Releases returned HTTP ${res.status}`);
+  } else {
+    data = (await res.json()) as GitHubReleasePayload;
+  }
 
   const tagName = String(data.tag_name || '').trim();
   const latestVersion = normalizeVersionString(tagName || currentVersion);
@@ -261,14 +291,18 @@ export async function checkForGitHubReleaseUpdate(
 export async function downloadAndInstallAndroidUpdate(
   apkUrl: string,
   fileName?: string
-): Promise<{ status: 'installing' | 'permission_required' | 'browser_download'; message?: string }> {
+): Promise<{
+  status: 'installing' | 'permission_required' | 'signature_mismatch' | 'browser_download';
+  message?: string;
+  savedPath?: string;
+}> {
   if (!isAllowedGitHubApkUrl(apkUrl)) {
     throw new Error('Blocked unsafe APK download URL.');
   }
   const plugin = getUpdaterPlugin();
   if (plugin) {
     const res = await plugin.downloadAndInstallUpdate({ apkUrl, fileName });
-    return { status: res.status, message: res.message };
+    return { status: res.status, message: res.message, savedPath: res.savedPath };
   }
   // Browser fallback: trigger a standard download anchor
   if (typeof document !== 'undefined') {

@@ -52,11 +52,14 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Cache persistent debug signing keystore (keeps APK upgrades compatible when no custom keystore secret is set)
+      - name: Cache persistent Android release signing keystore (used when STUDYSTREAM_KEYSTORE_BASE64 secret is not set)
+        id: keystore-cache
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: studystream-android-debug-keystore-v1
+          path: ~/.studystream-signing
+          key: studystream-release-keystore-v2
+          restore-keys: |
+            studystream-release-keystore-
 
       - name: Resolve release version & GitHub repository metadata
         env:
@@ -137,13 +140,33 @@ jobs:
           if [ ! -d "android" ]; then npx cap add android; fi
           npx cap sync android
 
-      - name: Decode optional release signing keystore from GitHub Secrets
+      - name: Prepare persistent Release signing keystore (keeps in-app APK upgrades compatible)
         env:
           STUDYSTREAM_KEYSTORE_BASE64: ${{ secrets.STUDYSTREAM_KEYSTORE_BASE64 }}
         run: |
+          mkdir -p "$HOME/.studystream-signing"
           if [ -n "$STUDYSTREAM_KEYSTORE_BASE64" ]; then
             echo "$STUDYSTREAM_KEYSTORE_BASE64" | base64 --decode > android/app/studystream.keystore
-            echo "Decoded release keystore from STUDYSTREAM_KEYSTORE_BASE64 secret."
+            echo "SIGNING_MODE=GitHub Secret (permanent)" >> "$GITHUB_ENV"
+            echo "Decoded permanent release keystore from STUDYSTREAM_KEYSTORE_BASE64 secret."
+          else
+            CACHED_KS="$HOME/.studystream-signing/studystream.keystore"
+            if [ ! -f "$CACHED_KS" ]; then
+              echo "Generating persistent release keystore in ~/.studystream-signing/studystream.keystore..."
+              keytool -genkeypair -v \
+                -keystore "$CACHED_KS" \
+                -storepass studystream \
+                -keypass studystream \
+                -alias studystream \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=StudyStream, OU=Mobile, O=StudyStream, L=Web, S=Web, C=US"
+            else
+              echo "Reusing cached persistent release keystore from ~/.studystream-signing/studystream.keystore."
+            fi
+            cp "$CACHED_KS" android/app/studystream.keystore
+            echo "SIGNING_MODE=Cached Release Keystore" >> "$GITHUB_ENV"
           fi
 
       - name: Inject native Android plugins (on-phone downloader, locale, GitHub auto-updater & Share menu)
@@ -182,14 +205,14 @@ jobs:
         run: |
           chmod +x ./gradlew
           if [ -f "app/studystream.keystore" ]; then
-            echo "Keystore found — building signed release APK..."
+            echo "Release keystore ready — building signed release APK..."
             ./gradlew assembleRelease
           else
-            echo "Using persistent debug keystore — building installable APK..."
+            echo "Fallback debug keystore — building installable APK..."
             ./gradlew assembleDebug
           fi
 
-      - name: Prepare StudyStream APK release files & checksum
+      - name: Prepare StudyStream APK release files, checksum & signing fingerprint
         run: |
           mkdir -p release
           if [ -f "android/app/build/outputs/apk/release/app-release.apk" ]; then
@@ -198,6 +221,15 @@ jobs:
             cp android/app/build/outputs/apk/debug/app-debug.apk release/StudyStream-Android-OnPhone.apk
           fi
           (cd release && sha256sum StudyStream-Android-OnPhone.apk > SHA256SUMS.txt)
+          APKSIGNER=$(ls -1 "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$APKSIGNER" ]; then
+            SIGN_SHA256=$("$APKSIGNER" verify --print-certs release/StudyStream-Android-OnPhone.apk 2>/dev/null | awk -F'SHA-256 digest: ' '/SHA-256 digest:/ {print toupper($2); exit}' || true)
+          fi
+          if [ -z "${SIGN_SHA256:-}" ]; then
+            SIGN_SHA256=$(keytool -printcert -jarfile release/StudyStream-Android-OnPhone.apk 2>/dev/null | awk '/SHA256:/ {print $2; exit}' || true)
+          fi
+          echo "SIGN_SHA256=${SIGN_SHA256:-unknown}" >> "$GITHUB_ENV"
+          echo "APK Signing SHA-256: ${SIGN_SHA256:-unknown}"
           ls -lh release/
           cat release/SHA256SUMS.txt
 
@@ -218,6 +250,8 @@ jobs:
           RELEASE_NOTES="### StudyStream Android ${RELEASE_TAG}
 
           - Built automatically by GitHub Actions with embedded on-phone downloader (yt-dlp + FFmpeg), automatic system/per-app language support, modern bottom navigation bar, and GitHub Releases auto-updates.
+          - **Signing mode:** ${SIGNING_MODE:-Release Keystore}
+          - **Signing SHA-256:** \`${SIGN_SHA256:-unknown}\` (in-app updates work automatically whenever consecutive releases share the same Signing SHA-256)
           - Install \`StudyStream-Android-OnPhone.apk\` directly on your Android phone, or update automatically from inside StudyStream (**Settings → App Updates**)."
 
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then

@@ -250,6 +250,14 @@ export default function App() {
           res.message ||
             'Allow StudyStream to install updates in Android Settings, then tap Update Now again.'
         );
+      } else if (res.status === 'signature_mismatch') {
+        setUpdatingApk(false);
+        setUpdateProgress(null);
+        notify(
+          res.message ||
+            'Signing key changed — the new APK was saved to Downloads. Uninstall the old app once, then install from Downloads.',
+          'error'
+        );
       }
     } catch (err) {
       setUpdatingApk(false);

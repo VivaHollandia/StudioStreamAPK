@@ -64,6 +64,11 @@ export function AndroidUpdatesCard({ onNotify }: AndroidUpdatesCardProps) {
       setResult(check);
       if (check.updateAvailable) {
         onNotify(`${t.updateAvailableTitle}: v${check.latestVersion}`);
+      } else if (check.repoNotAccessible) {
+        const msg =
+          'GitHub repo is Private or not found. Switch the repository to Public on GitHub (Settings → General → Danger Zone → Make public) so StudyStream can check for updates.';
+        setError(msg);
+        onNotify(msg, 'error');
       } else if (check.noReleasesYet) {
         onNotify('No GitHub Releases published yet. Run the Android APK workflow to publish your first release.');
       } else {
@@ -99,6 +104,14 @@ export function AndroidUpdatesCard({ onNotify }: AndroidUpdatesCardProps) {
           'Allow StudyStream to install updates in Android Settings, then tap Update Now again.';
         setError(msg);
         onNotify(msg);
+      } else if (res.status === 'signature_mismatch') {
+        setInstalling(false);
+        setProgress(null);
+        const msg =
+          res.message ||
+          'Signing key changed. The APK was saved to Downloads — uninstall the current app once, then install the downloaded APK.';
+        setError(msg);
+        onNotify(msg, 'error');
       } else if (res.status === 'browser_download') {
         setInstalling(false);
         setProgress(null);

@@ -1,11 +1,17 @@
 package com.studystream.app;
 
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.content.pm.SigningInfo;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.util.Log;
 
@@ -23,12 +29,15 @@ import org.json.JSONObject;
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -68,40 +77,45 @@ public class StudyStreamUpdaterPlugin extends Plugin {
                 long currentCode = installed.getLong("versionCode");
 
                 URL apiUrl = new URL("https://api.github.com/repos/" + repo + "/releases/latest");
-                conn = (HttpURLConnection) apiUrl.openConnection();
-                conn.setRequestMethod("GET");
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(20000);
-                conn.setRequestProperty("Accept", "application/vnd.github+json");
-                conn.setRequestProperty("User-Agent", "StudyStream-Android/" + currentVersion);
+                conn = openGitHubApiGet(apiUrl, currentVersion);
 
                 int status = conn.getResponseCode();
+                JSONObject release = null;
                 if (status == 404) {
-                    JSObject empty = new JSObject();
-                    empty.put("updateAvailable", false);
-                    empty.put("currentVersion", currentVersion);
-                    empty.put("currentVersionCode", currentCode);
-                    empty.put("latestVersion", currentVersion);
-                    empty.put("releaseNotes", "");
-                    empty.put("noReleasesYet", true);
-                    call.resolve(empty);
-                    return;
-                }
-                if (status < 200 || status >= 300) {
+                    conn.disconnect();
+                    conn = null;
+                    // Distinguish between a Private/non-existent repo vs a Public repo with no "latest" release (e.g. pre-release or empty).
+                    int repoStatus = probeGitHubRepoStatus(repo, currentVersion);
+                    if (repoStatus == 404 || repoStatus == 403 || repoStatus == 401) {
+                        JSObject inaccessible = new JSObject();
+                        inaccessible.put("updateAvailable", false);
+                        inaccessible.put("currentVersion", currentVersion);
+                        inaccessible.put("currentVersionCode", currentCode);
+                        inaccessible.put("latestVersion", currentVersion);
+                        inaccessible.put("releaseNotes", "");
+                        inaccessible.put("repoNotAccessible", true);
+                        call.resolve(inaccessible);
+                        return;
+                    }
+                    release = fetchFirstPublishedRelease(repo, currentVersion);
+                    if (release == null) {
+                        JSObject empty = new JSObject();
+                        empty.put("updateAvailable", false);
+                        empty.put("currentVersion", currentVersion);
+                        empty.put("currentVersionCode", currentCode);
+                        empty.put("latestVersion", currentVersion);
+                        empty.put("releaseNotes", "");
+                        empty.put("noReleasesYet", true);
+                        call.resolve(empty);
+                        return;
+                    }
+                } else if (status < 200 || status >= 300) {
                     call.reject("GitHub Releases returned HTTP " + status);
                     return;
+                } else {
+                    release = new JSONObject(readResponseBody(conn));
                 }
 
-                StringBuilder sb = new StringBuilder();
-                try (BufferedReader reader = new BufferedReader(
-                        new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = reader.readLine()) != null) {
-                        sb.append(line);
-                    }
-                }
-
-                JSONObject release = new JSONObject(sb.toString());
                 String tagName = release.optString("tag_name", "").trim();
                 String latestVersion = normalizeVersion(tagName);
                 String releaseName = release.optString("name", tagName);
@@ -151,6 +165,65 @@ public class StudyStreamUpdaterPlugin extends Plugin {
                 if (conn != null) conn.disconnect();
             }
         });
+    }
+
+    private HttpURLConnection openGitHubApiGet(URL url, String currentVersion) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        conn.setRequestMethod("GET");
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(20000);
+        conn.setRequestProperty("Accept", "application/vnd.github+json");
+        conn.setRequestProperty("User-Agent", "StudyStream-Android/" + currentVersion);
+        return conn;
+    }
+
+    private String readResponseBody(HttpURLConnection conn) throws Exception {
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                sb.append(line);
+            }
+        }
+        return sb.toString();
+    }
+
+    private int probeGitHubRepoStatus(String repo, String currentVersion) {
+        HttpURLConnection repoConn = null;
+        try {
+            repoConn = openGitHubApiGet(new URL("https://api.github.com/repos/" + repo), currentVersion);
+            return repoConn.getResponseCode();
+        } catch (Throwable err) {
+            Log.w(TAG, "Repo probe failed: " + err.getMessage());
+            return 0;
+        } finally {
+            if (repoConn != null) repoConn.disconnect();
+        }
+    }
+
+    private JSONObject fetchFirstPublishedRelease(String repo, String currentVersion) {
+        HttpURLConnection listConn = null;
+        try {
+            listConn = openGitHubApiGet(
+                    new URL("https://api.github.com/repos/" + repo + "/releases?per_page=5"),
+                    currentVersion
+            );
+            int code = listConn.getResponseCode();
+            if (code < 200 || code >= 300) return null;
+            JSONArray list = new JSONArray(readResponseBody(listConn));
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject item = list.optJSONObject(i);
+                if (item != null && !item.optBoolean("draft", false)) {
+                    return item;
+                }
+            }
+        } catch (Throwable err) {
+            Log.w(TAG, "Releases list fallback failed: " + err.getMessage());
+        } finally {
+            if (listConn != null) listConn.disconnect();
+        }
+        return null;
     }
 
     @PluginMethod
@@ -244,6 +317,34 @@ public class StudyStreamUpdaterPlugin extends Plugin {
                     throw new IllegalStateException("Downloaded APK file looks incomplete.");
                 }
 
+                // Pre-check signing certificate compatibility so Android doesn't silently fail with "App not installed".
+                String installedSig = readInstalledSigningSha256(context);
+                String downloadedSig = readApkSigningSha256(context, targetApk);
+                if (installedSig != null && downloadedSig != null && !installedSig.equalsIgnoreCase(downloadedSig)) {
+                    String savedDisplayPath = copyApkToPublicDownloads(context, targetApk, safeName);
+                    emitProgress("error", 100, downloaded, totalBytes > 0 ? totalBytes : downloaded, "Signing key changed — APK saved to Downloads.");
+                    JSObject mismatch = new JSObject();
+                    mismatch.put("status", "signature_mismatch");
+                    mismatch.put("fileName", safeName);
+                    mismatch.put("bytes", targetApk.length());
+                    if (savedDisplayPath != null) {
+                        mismatch.put("savedPath", savedDisplayPath);
+                        mismatch.put(
+                                "message",
+                                "This release was signed with a different key than your installed version, so Android blocks an in-place update. The new APK has been saved to "
+                                        + savedDisplayPath
+                                        + " — uninstall the current app once, then tap the file in Downloads to install it."
+                        );
+                    } else {
+                        mismatch.put(
+                                "message",
+                                "This release was signed with a different key than your installed version, so Android blocks an in-place update. Download the APK from GitHub Releases, uninstall the old app once, and install the new APK."
+                        );
+                    }
+                    call.resolve(mismatch);
+                    return;
+                }
+
                 emitProgress("installing", 100, downloaded, totalBytes > 0 ? totalBytes : downloaded, "Launching Android installer...");
 
                 Uri apkUri = FileProvider.getUriForFile(
@@ -270,6 +371,117 @@ public class StudyStreamUpdaterPlugin extends Plugin {
                 if (conn != null) conn.disconnect();
             }
         });
+    }
+
+    private String readInstalledSigningSha256(Context context) {
+        try {
+            PackageManager pm = context.getPackageManager();
+            int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? PackageManager.GET_SIGNING_CERTIFICATES
+                    : PackageManager.GET_SIGNATURES;
+            PackageInfo info = pm.getPackageInfo(context.getPackageName(), flags);
+            return extractPrimaryCertSha256(info);
+        } catch (Throwable err) {
+            Log.w(TAG, "Could not read installed signing cert: " + err.getMessage());
+            return null;
+        }
+    }
+
+    private String readApkSigningSha256(Context context, File apkFile) {
+        try {
+            PackageManager pm = context.getPackageManager();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageInfo info = pm.getPackageArchiveInfo(
+                        apkFile.getAbsolutePath(),
+                        PackageManager.GET_SIGNING_CERTIFICATES
+                );
+                String sha = extractPrimaryCertSha256(info);
+                if (sha != null) return sha;
+            }
+            @SuppressWarnings("deprecation")
+            PackageInfo legacyInfo = pm.getPackageArchiveInfo(
+                    apkFile.getAbsolutePath(),
+                    PackageManager.GET_SIGNATURES
+            );
+            return extractPrimaryCertSha256(legacyInfo);
+        } catch (Throwable err) {
+            Log.w(TAG, "Could not read downloaded APK signing cert: " + err.getMessage());
+            return null;
+        }
+    }
+
+    private String extractPrimaryCertSha256(PackageInfo info) {
+        if (info == null) return null;
+        Signature[] sigs = null;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && info.signingInfo != null) {
+            SigningInfo si = info.signingInfo;
+            sigs = si.hasMultipleSigners() ? si.getApkContentsSigners() : si.getSigningCertificateHistory();
+        }
+        if ((sigs == null || sigs.length == 0)) {
+            @SuppressWarnings("deprecation")
+            Signature[] legacy = info.signatures;
+            sigs = legacy;
+        }
+        if (sigs == null || sigs.length == 0 || sigs[0] == null) return null;
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(sigs[0].toByteArray());
+            StringBuilder hex = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                hex.append(String.format(Locale.ROOT, "%02X", b));
+            }
+            return hex.toString();
+        } catch (Throwable err) {
+            return null;
+        }
+    }
+
+    private String copyApkToPublicDownloads(Context context, File sourceApk, String safeName) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentResolver resolver = context.getContentResolver();
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
+                values.put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive");
+                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/StudyStream");
+                values.put(MediaStore.Downloads.IS_PENDING, 1);
+                Uri itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (itemUri == null) return null;
+                try (InputStream in = new FileInputStream(sourceApk);
+                     OutputStream out = resolver.openOutputStream(itemUri)) {
+                    if (out == null) return null;
+                    byte[] buf = new byte[32768];
+                    int read;
+                    while ((read = in.read(buf)) != -1) {
+                        out.write(buf, 0, read);
+                    }
+                    out.flush();
+                }
+                ContentValues done = new ContentValues();
+                done.put(MediaStore.Downloads.IS_PENDING, 0);
+                resolver.update(itemUri, done, null, null);
+                return "Downloads/StudyStream/" + safeName;
+            }
+            File downloadsDir = new File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    "StudyStream"
+            );
+            if (!downloadsDir.exists() && !downloadsDir.mkdirs()) return null;
+            File dest = new File(downloadsDir, safeName);
+            try (InputStream in = new FileInputStream(sourceApk);
+                 OutputStream out = new FileOutputStream(dest)) {
+                byte[] buf = new byte[32768];
+                int read;
+                while ((read = in.read(buf)) != -1) {
+                    out.write(buf, 0, read);
+                }
+                out.flush();
+            }
+            return "Downloads/StudyStream/" + safeName;
+        } catch (Throwable err) {
+            Log.w(TAG, "Could not save APK to Downloads: " + err.getMessage());
+            return null;
+        }
     }
 
     private HttpURLConnection openRedirectSafeConnection(String rawUrl, int depth) throws Exception {
