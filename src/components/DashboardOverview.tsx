@@ -12,6 +12,7 @@ import {
   Scissors,
   X,
 } from 'lucide-react';
+import { useI18n } from '../lib/i18n';
 import type { Course, MediaJob, StorageStats, UserSettings } from '../lib/types';
 import {
   computeCourseProgress,
@@ -38,6 +39,7 @@ export function DashboardOverview({
   onNavigate,
   onDismissOnboarding,
 }: DashboardOverviewProps) {
+  const { t } = useI18n();
   const totalLessons = courses.reduce(
     (sum, c) => sum + c.modules.reduce((mSum, m) => mSum + m.lessons.length, 0),
     0
@@ -62,10 +64,10 @@ export function DashboardOverview({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-            Studio Overview
+            {t.overviewTitle}
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Manage lectures, media conversions, chapter splits, and course progress from one workspace.
+            {t.overviewSubtitle}
           </p>
         </div>
         <button
@@ -74,7 +76,7 @@ export function DashboardOverview({
           className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Download className="w-4 h-4" aria-hidden="true" />
-          New Download
+          {t.newDownload}
         </button>
       </div>
 
@@ -84,7 +86,7 @@ export function DashboardOverview({
           <div className="flex items-start justify-between gap-4">
             <div>
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-                Quick Start Guide
+                {t.quickStartGuide}
               </h2>
               <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
                 Try the four core StudyStream pipelines in under two minutes. Press{' '}

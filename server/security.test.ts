@@ -782,6 +782,12 @@ test('playlist helpers classify subtitle 429 errors, strip subtitle flags, and p
   assert.equal(workChunks84[0].length, 4);
   assert.deepEqual(workChunks84.flat(), items84);
 
+  const items130 = Array.from({ length: 130 }, (_, idx) => idx + 1);
+  const desktopChunks130 = buildPlaylistWorkChunks(items130, 6, 8);
+  assert.equal(desktopChunks130.length, 17);
+  assert.equal(desktopChunks130[0].length, 8);
+  assert.deepEqual(desktopChunks130.flat(), items130);
+
   const defaultParsed = playlistDownloadSchema.safeParse({
     url: 'https://youtube.com/playlist?list=PLOORLoXkJA58&si=2n8UX1JwvtjpBWzx',
     personalUseConfirmed: true,

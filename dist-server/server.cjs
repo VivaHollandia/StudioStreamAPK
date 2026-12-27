@@ -145482,12 +145482,13 @@ function buildYtDlpRuntimeArgs(isYouTube = true) {
   return args;
 }
 function buildYtDlpSpeedArgs(concurrentFragments = 12, isYouTube = true) {
+  const bufferSize = isCloudRuntime() ? "128K" : "512K";
   if (!isYouTube) {
     return [
       "--concurrent-fragments",
       String(concurrentFragments),
       "--buffer-size",
-      "128K",
+      bufferSize,
       "--no-check-formats",
       "--progress-delta",
       "0.5",
@@ -145505,7 +145506,7 @@ function buildYtDlpSpeedArgs(concurrentFragments = 12, isYouTube = true) {
     "--http-chunk-size",
     "10M",
     "--buffer-size",
-    "128K",
+    bufferSize,
     "--no-check-formats",
     "--progress-delta",
     "0.5",
@@ -145514,7 +145515,7 @@ function buildYtDlpSpeedArgs(concurrentFragments = 12, isYouTube = true) {
     "--fragment-retries",
     "3",
     "--retry-sleep",
-    "http:0.5:2",
+    "http:0.25:1.5",
     "--socket-timeout",
     "15"
   ];
@@ -145757,14 +145758,15 @@ function chunkPlaylistItems(items, maxBatches = 4) {
   }
   return batches;
 }
-function buildPlaylistWorkChunks(items, workerCount) {
+function buildPlaylistWorkChunks(items, workerCount, maxChunkSize = 4) {
   if (items.length === 0) return [];
   const safeWorkers = Math.max(1, workerCount);
   if (items.length <= safeWorkers * 2) {
     return chunkPlaylistItems(items, safeWorkers);
   }
+  const safeMaxChunk = Math.max(2, Math.floor(maxChunkSize));
   const targetChunkCount = Math.min(items.length, safeWorkers * 3);
-  const chunkSize = Math.min(4, Math.max(2, Math.ceil(items.length / targetChunkCount)));
+  const chunkSize = Math.min(safeMaxChunk, Math.max(2, Math.ceil(items.length / targetChunkCount)));
   const chunks = [];
   for (let i2 = 0; i2 < items.length; i2 += chunkSize) {
     chunks.push(items.slice(i2, i2 + chunkSize));
@@ -148120,7 +148122,7 @@ async function executeYouTubeDownload(params) {
     "--no-write-description",
     "--newline",
     "--no-warnings",
-    ...buildYtDlpSpeedArgs(12, platform.isYouTube),
+    ...buildYtDlpSpeedArgs(isCloudRuntime() ? 12 : 16, platform.isYouTube),
     ...buildYtDlpRuntimeArgs(platform.isYouTube),
     "-o",
     outputPath
@@ -148388,13 +148390,17 @@ async function executeYouTubePlaylistDownload(params) {
     } catch {
     }
   }
+  const isDesktop = !isCloudRuntime();
+  const defaultFragments = isDesktop ? 8 : 4;
+  const defaultWorkers = isDesktop ? 6 : 3;
   const buildBatchArgs = (withSubtitles, opts) => {
     const speedArgs = opts?.safeRetry ? [
       // Resilient single-stream HTTP download (omits --http-chunk-size 10M which can stall or 403 on YouTube)
       "--concurrent-fragments",
       "1",
       "--buffer-size",
-      "64K",
+      isDesktop ? "256K" : "64K",
+      "--no-check-formats",
       "--progress-delta",
       "0.5",
       "--retries",
@@ -148403,7 +148409,7 @@ async function executeYouTubePlaylistDownload(params) {
       "5",
       "--socket-timeout",
       "25"
-    ] : buildYtDlpSpeedArgs(opts?.concurrentFragments ?? 4);
+    ] : buildYtDlpSpeedArgs(opts?.concurrentFragments ?? defaultFragments);
     const args = [
       "--no-playlist",
       "--ignore-errors",
@@ -148457,11 +148463,11 @@ async function executeYouTubePlaylistDownload(params) {
   };
   const authAttempts = params.authAttemptsOverride ?? buildYouTubeDownloadAttempts({ progressVerb: "Downloading playlist" });
   const workerCount = Math.min(
-    params.maxWorkers ?? 3,
+    params.maxWorkers ?? defaultWorkers,
     Math.max(1, Math.ceil(params.items.length / 2)),
     params.items.length
   );
-  const workQueue = buildPlaylistWorkChunks(params.items, workerCount);
+  const workQueue = buildPlaylistWorkChunks(params.items, workerCount, isDesktop ? 8 : 4);
   const itemById = new Map(params.items.map((it2) => [it2.id, it2]));
   const completedMap = /* @__PURE__ */ new Map();
   const confirmedDoneIds = /* @__PURE__ */ new Set();
@@ -148514,7 +148520,7 @@ async function executeYouTubePlaylistDownload(params) {
     return resolvedId;
   };
   let activeTranscodes = 0;
-  const maxConcurrentTranscodes = 2;
+  const maxConcurrentTranscodes = isDesktop ? Math.min(4, Math.max(2, Math.floor(import_node_os2.default.cpus().length / 2))) : 2;
   const transcodeWaiters = [];
   const withTranscodeSlot = async (fn2) => {
     if (activeTranscodes >= maxConcurrentTranscodes) {
@@ -149078,7 +149084,7 @@ async function executeYouTubePlaylistDownload(params) {
       await sleepCancellable(pauseMs);
       if (params.signal.aborted) break;
       let retryCursor = 0;
-      const recoveryWorkers = Math.min(4, retryQueue.length);
+      const recoveryWorkers = Math.min(isDesktop ? 6 : 4, retryQueue.length);
       await Promise.all(
         Array.from({ length: recoveryWorkers }, async () => {
           while (!params.signal.aborted) {
@@ -149099,7 +149105,7 @@ async function executeYouTubePlaylistDownload(params) {
                   [
                     ...isolated.args,
                     ...buildBatchArgs(false, {
-                      concurrentFragments: 4,
+                      concurrentFragments: defaultFragments,
                       safeRetry: preferSafeMode,
                       relaxedFormat
                     }),

@@ -1,10 +1,12 @@
 import {
   CheckCircle2,
   Download,
+  ExternalLink,
   FolderOpen,
   HardDrive,
   Keyboard,
   KeyRound,
+  Languages,
   Laptop,
   LogOut,
   Moon,
@@ -17,7 +19,9 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { api, setAuthToken } from '../lib/api';
 import { downloadFileSafely } from '../lib/download';
+import { useI18n } from '../lib/i18n';
 import { formatBytes } from '../lib/media-utils';
+import type { LanguagePreference } from '../lib/native-android-locale';
 import { MobileInstallCard } from './MobileInstallCard';
 import type {
   AudioBitrate,
@@ -52,6 +56,17 @@ export function SettingsAccountView({
   onRefreshStorage,
   onNotify,
 }: SettingsAccountViewProps) {
+  const {
+    language,
+    preference,
+    source: languageSource,
+    nativeLocaleAvailable,
+    detectedSystemTag,
+    t,
+    languages,
+    setPreference,
+    openPhoneLanguageSettings,
+  } = useI18n();
   const [authMode, setAuthMode] = useState<'login' | 'register'>('register');
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -167,16 +182,96 @@ export function SettingsAccountView({
     }
   }
 
+  const activeLangMeta = languages.find((l) => l.code === language) || languages[0];
+  const languageSourceLabel =
+    languageSource === 'app_settings'
+      ? t.languageSourcePhoneApp
+      : languageSource === 'manual'
+        ? t.languageSourceManual
+        : t.languageSourceSystem;
+
   return (
     <div className="space-y-6">
       <div>
         <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-          Settings, Compliance &amp; Storage
+          {t.settingsTitle}
         </h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          Review responsible-use policies, configure default media quality, manage local disk usage, or sign in to save personal preferences.
+          {t.settingsSubtitle}
         </p>
       </div>
+
+      {/* App Language (Auto Phone System Language + Android Per-App Language Settings) */}
+      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <Languages
+              className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5"
+              aria-hidden="true"
+            />
+            <div className="space-y-1">
+              <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+                {t.languageSectionTitle}
+              </h2>
+              <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
+                {t.languageSectionDesc}
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                <span className="font-semibold text-slate-700 dark:text-slate-200">
+                  {t.languageCurrentLabel}:
+                </span>{' '}
+                {activeLangMeta.nativeName} ({activeLangMeta.englishName}) · {languageSourceLabel}
+                {detectedSystemTag ? ` (${detectedSystemTag})` : ''}
+              </p>
+            </div>
+          </div>
+
+          {nativeLocaleAvailable && (
+            <button
+              type="button"
+              onClick={() => {
+                void openPhoneLanguageSettings().then((opened) => {
+                  if (opened) {
+                    onNotify(t.languageSettingsOpenedToast);
+                  }
+                });
+              }}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+              {t.languageOpenPhoneSettings}
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-1">
+          <label
+            htmlFor="app-language-select"
+            className="text-xs font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap"
+          >
+            {t.languageManualLabel}
+          </label>
+          <select
+            id="app-language-select"
+            value={languageSource === 'app_settings' ? language : preference}
+            onChange={(e) => {
+              setPreference(e.target.value as LanguagePreference);
+              onNotify(t.languageChangedToast);
+            }}
+            className="w-full sm:w-72 px-3.5 py-2 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-60"
+          >
+            <option value="auto">{t.languageFollowSystem}</option>
+            {languages.map((lang) => (
+              <option key={lang.code} value={lang.code}>
+                {lang.nativeName} ({lang.englishName})
+              </option>
+            ))}
+          </select>
+          <span className="text-xs text-slate-500 dark:text-slate-400">
+            {t.languagePhoneSettingsHint}
+          </span>
+        </div>
+      </section>
 
       {/* Mandatory Compliance Guardrail Settings Notice */}
       <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 space-y-4">

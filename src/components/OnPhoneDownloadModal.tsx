@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { useI18n } from '../lib/i18n';
 import {
   cancelOnPhoneDownload,
   extractFirstMediaUrl,
@@ -35,6 +36,7 @@ export function OnPhoneDownloadModal({
   onClose,
   onNotify,
 }: OnPhoneDownloadModalProps) {
+  const { t } = useI18n();
   const [url, setUrl] = useState(initialUrl || '');
   const [mode, setMode] = useState<OnPhoneDownloadMode>('video');
   const [quality, setQuality] = useState<OnPhoneVideoQuality>('720p');
@@ -77,7 +79,7 @@ export function OnPhoneDownloadModal({
     e.preventDefault();
     const cleaned = extractFirstMediaUrl(url);
     if (!cleaned) {
-      setError('Paste a valid YouTube or video URL starting with https://');
+      setError(t.onPhoneInvalidUrl);
       return;
     }
     setError(null);
@@ -87,7 +89,7 @@ export function OnPhoneDownloadModal({
       processId: '',
       status: 'initializing',
       progress: 2,
-      line: 'Starting on-phone download...',
+      line: t.onPhoneStarting,
       outputFolder: 'Download/StudyStream',
     });
 
@@ -104,13 +106,11 @@ export function OnPhoneDownloadModal({
         processId: res.processId,
         status: 'completed',
         progress: 100,
-        line: `Saved ${res.fileCount} file${res.fileCount === 1 ? '' : 's'} to ${res.outputFolder}`,
+        line: `${t.onPhoneSavedTo} (${res.fileCount})`,
         outputFolder: res.outputFolder,
         files: res.files,
       });
-      onNotify(
-        `Saved ${res.fileCount} file${res.fileCount === 1 ? '' : 's'} to ${res.outputFolder}.`
-      );
+      onNotify(`${t.onPhoneSavedTo} (${res.fileCount})`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'On-phone download failed.';
       setError(msg);
@@ -124,7 +124,7 @@ export function OnPhoneDownloadModal({
     await cancelOnPhoneDownload(progressEvent?.processId);
     setRunning(false);
     setProgressEvent(null);
-    onNotify('Cancelled on-phone download.');
+    onNotify(t.onPhoneCancelDownload);
   }
 
   const pct = typeof progressEvent?.progress === 'number' ? progressEvent.progress : 0;
@@ -139,7 +139,7 @@ export function OnPhoneDownloadModal({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="On-Phone YouTube Downloader"
+        aria-label={t.onPhoneTitle}
         className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-xl space-y-4"
         onClick={(e) => e.stopPropagation()}
       >
@@ -150,17 +150,19 @@ export function OnPhoneDownloadModal({
             </div>
             <div>
               <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                Download Directly on Phone
+                {t.onPhoneTitle}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Uses your phone&apos;s own connection (no cookies.txt or PC needed). Saves to{' '}
-                <code className="font-mono">Download/StudyStream</code>.
+                {t.onPhoneSubtitle}
+              </p>
+              <p className="mt-1 text-[11px] font-medium text-blue-700 dark:text-blue-300">
+                {t.onPhonePlatformsBadge}
               </p>
             </div>
           </div>
           <button
             type="button"
-            aria-label="Close on-phone downloader"
+            aria-label={t.close}
             onClick={onClose}
             className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
           >
@@ -174,11 +176,12 @@ export function OnPhoneDownloadModal({
               htmlFor="onphone-url-input"
               className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
             >
-              YouTube or Video URL
+              {t.onPhoneUrlLabel}
             </label>
             <input
               id="onphone-url-input"
               type="url"
+              dir="ltr"
               value={url}
               disabled={running}
               onChange={(e) => {
@@ -188,7 +191,7 @@ export function OnPhoneDownloadModal({
                   setAllowPlaylist(true);
                 }
               }}
-              placeholder="https://youtube.com/watch?v=... or share from YouTube"
+              placeholder={t.onPhoneUrlPlaceholder}
               className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-60"
             />
           </div>
@@ -205,7 +208,7 @@ export function OnPhoneDownloadModal({
               }`}
             >
               <Video className="w-4 h-4" aria-hidden="true" />
-              Video (MP4)
+              {t.onPhoneVideoMode}
             </button>
             <button
               type="button"
@@ -218,13 +221,15 @@ export function OnPhoneDownloadModal({
               }`}
             >
               <Music className="w-4 h-4" aria-hidden="true" />
-              Audio (MP3 / M4A)
+              {t.onPhoneAudioMode}
             </button>
           </div>
 
           {mode === 'video' ? (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-medium text-slate-600 dark:text-slate-400">Quality:</span>
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                {t.onPhoneQuality}
+              </span>
               {QUALITIES.map((q) => (
                 <button
                   key={q}
@@ -243,7 +248,9 @@ export function OnPhoneDownloadModal({
             </div>
           ) : (
             <div className="flex items-center gap-2">
-              <span className="text-xs font-medium text-slate-600 dark:text-slate-400">Format:</span>
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                {t.onPhoneFormat}
+              </span>
               {(['mp3', 'm4a'] as OnPhoneAudioCodec[]).map((fmt) => (
                 <button
                   key={fmt}
@@ -271,7 +278,7 @@ export function OnPhoneDownloadModal({
                 onChange={(e) => setAllowPlaylist(e.target.checked)}
                 className="w-4 h-4 rounded border-slate-300 text-blue-600"
               />
-              <span>Download entire playlist on phone (keep app open while running)</span>
+              <span>{t.onPhonePlaylistCheckbox}</span>
             </label>
           )}
 
@@ -281,10 +288,10 @@ export function OnPhoneDownloadModal({
                 <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-200">
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" aria-hidden="true" />
                   {progressEvent?.status === 'saving'
-                    ? 'Saving to Download/StudyStream...'
+                    ? t.onPhoneSaving
                     : progressEvent?.status === 'initializing'
-                      ? 'Starting download engine...'
-                      : 'Downloading on phone...'}
+                      ? t.onPhoneStarting
+                      : t.onPhoneDownloading}
                 </span>
                 <span className="font-mono font-semibold tabular-nums text-blue-600 dark:text-blue-400">
                   {pct}%
@@ -297,12 +304,12 @@ export function OnPhoneDownloadModal({
                 />
               </div>
               {progressEvent?.line && (
-                <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                <p dir="ltr" className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
                   {progressEvent.line}
                 </p>
               )}
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Keep StudyStream open until the download finishes.
+                {t.onPhoneKeepOpen}
               </p>
             </div>
           )}
@@ -322,18 +329,17 @@ export function OnPhoneDownloadModal({
               <div className="flex items-center gap-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
                 <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>
-                  Saved {savedFiles.length} file{savedFiles.length === 1 ? '' : 's'} to{' '}
-                  <code className="font-mono">Download/StudyStream</code>
+                  {t.onPhoneSavedTo} ({savedFiles.length})
                 </span>
               </div>
               <ul className="text-[11px] text-emerald-700 dark:text-emerald-300/90 space-y-0.5 max-h-24 overflow-y-auto">
                 {savedFiles.slice(0, 8).map((fname) => (
-                  <li key={fname} className="truncate font-mono">
+                  <li key={fname} dir="ltr" className="truncate font-mono">
                     {fname}
                   </li>
                 ))}
                 {savedFiles.length > 8 && (
-                  <li>…and {savedFiles.length - 8} more</li>
+                  <li>…+{savedFiles.length - 8}</li>
                 )}
               </ul>
             </div>
@@ -346,7 +352,7 @@ export function OnPhoneDownloadModal({
                 onClick={() => void handleCancel()}
                 className="px-4 py-2 text-xs font-semibold rounded-xl border border-red-300 dark:border-red-800 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
               >
-                Cancel Download
+                {t.onPhoneCancelDownload}
               </button>
             ) : (
               <>
@@ -355,14 +361,14 @@ export function OnPhoneDownloadModal({
                   onClick={onClose}
                   className="px-3.5 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
                 >
-                  Close
+                  {t.close}
                 </button>
                 <button
                   type="submit"
                   className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                  Download {mode === 'audio' ? audioCodec.toUpperCase() : `MP4 (${quality})`}
+                  {t.onPhoneDownloadAction} {mode === 'audio' ? audioCodec.toUpperCase() : `MP4 (${quality})`}
                 </button>
               </>
             )}

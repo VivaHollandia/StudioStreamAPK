@@ -54,6 +54,7 @@ import type {
   YouTubeCookiesStatus,
   YouTubeMetadata,
 } from '../lib/types';
+import { useI18n } from '../lib/i18n';
 import { SUPPORTED_MEDIA_PLATFORMS, validateMediaUrl } from '../lib/validation';
 import { MediaImage } from './MediaImage';
 
@@ -166,6 +167,7 @@ export function DownloaderView({
   onOpenQueue,
   onOpenOnPhoneDownloader,
 }: DownloaderViewProps) {
+  const { t } = useI18n();
   const [subMode, setSubMode] = useState<'single' | 'playlist' | 'music'>('single');
   const [url, setUrl] = useState(prefillUrl || '');
   const [loadingMeta, setLoadingMeta] = useState(false);
@@ -565,10 +567,10 @@ export function DownloaderView({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-            Universal Video &amp; Course Downloader
+            {t.downloaderTitle}
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Paste any public link from YouTube, TikTok, Instagram, Facebook, Vimeo, Snapchat, X, Reddit, and 1,000+ sites to download videos, audio, playlists, or split chapters.
+            {t.downloaderSubtitle}
           </p>
         </div>
 
@@ -579,9 +581,9 @@ export function DownloaderView({
           className="inline-flex flex-wrap items-center gap-1 max-w-full p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/90 shrink-0"
         >
           {[
-            { id: 'single' as const, label: 'Video & Course Split', icon: Video },
-            { id: 'playlist' as const, label: 'Playlist / Collection', icon: ListVideo },
-            { id: 'music' as const, label: 'Audio / Music', icon: Music },
+            { id: 'single' as const, label: t.tabSingleVideo, icon: Video },
+            { id: 'playlist' as const, label: t.tabPlaylist, icon: ListVideo },
+            { id: 'music' as const, label: t.tabMusicMode, icon: Music },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = subMode === tab.id;
@@ -663,11 +665,11 @@ export function DownloaderView({
               {loadingMeta && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
               {loadingMeta
                 ? subMode === 'playlist'
-                  ? 'Analyzing Playlist...'
-                  : 'Analyzing Link...'
+                  ? t.analyzingPlaylist
+                  : t.analyzingLink
                 : subMode === 'playlist'
-                  ? 'Analyze Playlist'
-                  : 'Analyze Link'}
+                  ? t.analyzePlaylist
+                  : t.analyzeLink}
             </button>
             {onOpenOnPhoneDownloader && (
               <button
@@ -676,7 +678,7 @@ export function DownloaderView({
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-xl border border-blue-600/40 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-950/70 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Smartphone className="w-4 h-4" aria-hidden="true" />
-                Download on Phone (No Cookies)
+                {t.onPhoneDownloadBtn}
               </button>
             )}
           </div>
@@ -684,9 +686,9 @@ export function DownloaderView({
 
         {/* Supported platforms line */}
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-          <span className="font-medium text-slate-600 dark:text-slate-300">Works with:</span>
+          <span className="font-medium text-slate-600 dark:text-slate-300">{t.worksWith}</span>
           <span>
-            {SUPPORTED_MEDIA_PLATFORMS.map((p) => p.label).join(' · ')} · and 1,000+ more sites
+            {SUPPORTED_MEDIA_PLATFORMS.map((p) => p.label).join(' · ')} · {t.andMoreSites}
           </span>
         </div>
 
@@ -1621,7 +1623,7 @@ export function DownloaderView({
                         className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <Smartphone className="w-4 h-4" aria-hidden="true" />
-                        Download on Phone (No Cookies)
+                        {t.onPhoneDownloadBtn}
                       </button>
                     )}
                     <button
@@ -1634,7 +1636,7 @@ export function DownloaderView({
                       {submitting
                         ? 'Queueing...'
                         : onOpenOnPhoneDownloader
-                          ? 'Save to Cloud Library'
+                          ? t.onPhoneSaveCloudBtn
                           : subMode === 'music'
                             ? 'Download Music Track'
                             : 'Download Full Video'}

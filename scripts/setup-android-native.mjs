@@ -28,15 +28,74 @@ export function applyAndroidNativePatch(options = {}) {
     throw new Error(`Android project folder not found at ${androidDir}. Run "npx cap add android" first.`);
   }
 
-  // 1. Copy native Java plugin & MainActivity
+  // 1. Copy native Java plugins & MainActivity
   const javaDestDir = path.join(androidDir, 'app', 'src', 'main', 'java', 'com', 'studystream', 'app');
   fs.mkdirSync(javaDestDir, { recursive: true });
-  for (const filename of ['StudyStreamDownloaderPlugin.java', 'MainActivity.java']) {
+  for (const filename of ['StudyStreamDownloaderPlugin.java', 'StudyStreamLocalePlugin.java', 'MainActivity.java']) {
     const src = path.join(nativeSrcDir, filename);
     if (!fs.existsSync(src)) {
       throw new Error(`Missing native Android source file: ${src}`);
     }
     fs.copyFileSync(src, path.join(javaDestDir, filename));
+  }
+
+  // 1b. Configure Android 13+ Per-App Language Preferences (Settings -> Apps -> StudyStream -> Language)
+  const SUPPORTED_ANDROID_LOCALES = [
+    { code: 'en', shareLabel: 'Download with StudyStream' },
+    { code: 'ar', shareLabel: 'تنزيل عبر StudyStream' },
+    { code: 'nl', shareLabel: 'Downloaden met StudyStream' },
+    { code: 'fr', shareLabel: 'Télécharger avec StudyStream' },
+    { code: 'de', shareLabel: 'Mit StudyStream herunterladen' },
+    { code: 'es', shareLabel: 'Descargar con StudyStream' },
+    { code: 'tr', shareLabel: 'StudyStream ile indir' },
+  ];
+  const resDir = path.join(androidDir, 'app', 'src', 'main', 'res');
+  const resXmlDir = path.join(resDir, 'xml');
+  fs.mkdirSync(resXmlDir, { recursive: true });
+  const localesConfigXml = `<?xml version="1.0" encoding="utf-8"?>
+<locale-config xmlns:android="http://schemas.android.com/apk/res/android">
+${SUPPORTED_ANDROID_LOCALES.map((loc) => `    <locale android:name="${loc.code}" />`).join('\n')}
+</locale-config>
+`;
+  fs.writeFileSync(path.join(resXmlDir, 'locales_config.xml'), localesConfigXml, 'utf8');
+
+  // Ensure default English values/strings.xml defines studystream_share_label
+  const defaultValuesDir = path.join(resDir, 'values');
+  const defaultStringsPath = path.join(defaultValuesDir, 'strings.xml');
+  fs.mkdirSync(defaultValuesDir, { recursive: true });
+  if (fs.existsSync(defaultStringsPath)) {
+    let defaultStrings = fs.readFileSync(defaultStringsPath, 'utf8');
+    if (!defaultStrings.includes('name="studystream_share_label"')) {
+      defaultStrings = defaultStrings.replace(
+        /<\/resources>/,
+        '    <string name="studystream_share_label">Download with StudyStream</string>\n</resources>'
+      );
+      fs.writeFileSync(defaultStringsPath, defaultStrings, 'utf8');
+    }
+  } else {
+    fs.writeFileSync(
+      defaultStringsPath,
+      `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">StudyStream</string>
+    <string name="studystream_share_label">Download with StudyStream</string>
+</resources>
+`,
+      'utf8'
+    );
+  }
+
+  for (const loc of SUPPORTED_ANDROID_LOCALES) {
+    if (loc.code === 'en') continue;
+    const valuesLangDir = path.join(resDir, `values-${loc.code}`);
+    fs.mkdirSync(valuesLangDir, { recursive: true });
+    const stringsXml = `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">StudyStream</string>
+    <string name="studystream_share_label">${loc.shareLabel}</string>
+</resources>
+`;
+    fs.writeFileSync(path.join(valuesLangDir, 'strings.xml'), stringsXml, 'utf8');
   }
 
   // 2. Patch AndroidManifest.xml
@@ -70,10 +129,22 @@ export function applyAndroidNativePatch(options = {}) {
       '<application\n        android:requestLegacyExternalStorage="true"'
     );
   }
+  if (!/android:localeConfig=/.test(manifest)) {
+    manifest = manifest.replace(
+      /<application\b/,
+      '<application\n        android:localeConfig="@xml/locales_config"'
+    );
+  }
+  if (!/android:supportsRtl=/.test(manifest)) {
+    manifest = manifest.replace(
+      /<application\b/,
+      '<application\n        android:supportsRtl="true"'
+    );
+  }
 
-  // Add ACTION_SEND intent filter on MainActivity so StudyStream appears in YouTube's Share menu
+  // Add ACTION_SEND intent filter on MainActivity so StudyStream appears in Share menus (YouTube, TikTok, Instagram, Facebook, Snapchat, etc.)
   if (!manifest.includes('android.intent.action.SEND')) {
-    const shareFilter = `            <intent-filter android:label="Download with StudyStream">
+    const shareFilter = `            <intent-filter android:label="@string/studystream_share_label">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />

@@ -108,7 +108,7 @@ test('resolveApiUrlWithBase joins relative API paths cleanly when a remote base 
   );
 });
 
-test('extractFirstMediaUrl extracts clean YouTube URLs from Android Share menu text', async () => {
+test('extractFirstMediaUrl extracts clean URLs from Android Share menu text across YouTube, TikTok, Instagram, Facebook, and Snapchat', async () => {
   const { extractFirstMediaUrl, isNativeAndroidDownloaderAvailable } = await import(
     './native-android-downloader.ts'
   );
@@ -121,11 +121,44 @@ test('extractFirstMediaUrl extracts clean YouTube URLs from Android Share menu t
     extractFirstMediaUrl('https://youtube.com/playlist?list=PLYyqC4bNbCIdSZ-JayMLl4WO2Cr995vyS'),
     'https://youtube.com/playlist?list=PLYyqC4bNbCIdSZ-JayMLl4WO2Cr995vyS'
   );
+  assert.equal(
+    extractFirstMediaUrl('Check out this TikTok! https://vm.tiktok.com/ZGe123456/'),
+    'https://vm.tiktok.com/ZGe123456/'
+  );
+  assert.equal(
+    extractFirstMediaUrl('Watch this Reel https://www.instagram.com/reel/C8x123abc/?igsh=xyz'),
+    'https://www.instagram.com/reel/C8x123abc/?igsh=xyz'
+  );
+  assert.equal(
+    extractFirstMediaUrl('Shared from Facebook https://www.facebook.com/share/r/1A2B3C4D/'),
+    'https://www.facebook.com/share/r/1A2B3C4D/'
+  );
+  assert.equal(
+    extractFirstMediaUrl('Spotlight video https://www.snapchat.com/spotlight/W7_EDlXWTBiXAEEniNoMPwAAY'),
+    'https://www.snapchat.com/spotlight/W7_EDlXWTBiXAEEniNoMPwAAY'
+  );
   assert.equal(extractFirstMediaUrl('javascript:alert(1)'), null);
   assert.equal(extractFirstMediaUrl('no link here'), null);
 });
 
-test('setup-android-native.mjs idempotently injects Java plugin, Share intent, minSdk 24, and youtubedl-android deps', async () => {
+test('resolveSupportedLanguage and isRtlLanguage normalize phone BCP-47 tags accurately', async () => {
+  const { isRtlLanguage, resolveSupportedLanguage } = await import('./native-android-locale.ts');
+  assert.equal(resolveSupportedLanguage('ar-SA'), 'ar');
+  assert.equal(resolveSupportedLanguage('ar_EG'), 'ar');
+  assert.equal(resolveSupportedLanguage('nl-NL'), 'nl');
+  assert.equal(resolveSupportedLanguage('fr-BE'), 'fr');
+  assert.equal(resolveSupportedLanguage('de-DE'), 'de');
+  assert.equal(resolveSupportedLanguage('es-MX'), 'es');
+  assert.equal(resolveSupportedLanguage('tr-TR'), 'tr');
+  assert.equal(resolveSupportedLanguage('en-GB'), 'en');
+  assert.equal(resolveSupportedLanguage('ja-JP'), 'en');
+  assert.equal(resolveSupportedLanguage(''), 'en');
+  assert.equal(isRtlLanguage('ar'), true);
+  assert.equal(isRtlLanguage('en'), false);
+  assert.equal(isRtlLanguage('nl'), false);
+});
+
+test('setup-android-native.mjs idempotently injects Java plugins, Per-App Language locales_config, Share intent, minSdk 24, and youtubedl-android deps', async () => {
   const fs = await import('node:fs');
   const os = await import('node:os');
   const path = await import('node:path');
@@ -178,7 +211,7 @@ test('setup-android-native.mjs idempotently injects Java plugin, Share intent, m
     assert.equal(first.hasKeystore, false);
     assert.deepEqual(first.abis, ['arm64-v8a']);
 
-    // Run a second time to verify idempotency (no duplicate blocks or intent-filters)
+    // Run a second time to verify idempotency (no duplicate blocks, localeConfig, or intent-filters)
     applyAndroidNativePatch({
       rootDir: process.cwd(),
       androidDir,
@@ -187,13 +220,29 @@ test('setup-android-native.mjs idempotently injects Java plugin, Share intent, m
 
     const javaDir = path.join(mainDir, 'java', 'com', 'studystream', 'app');
     assert.equal(fs.existsSync(path.join(javaDir, 'StudyStreamDownloaderPlugin.java')), true);
+    assert.equal(fs.existsSync(path.join(javaDir, 'StudyStreamLocalePlugin.java')), true);
     assert.equal(fs.existsSync(path.join(javaDir, 'MainActivity.java')), true);
+
+    const localesXmlPath = path.join(mainDir, 'res', 'xml', 'locales_config.xml');
+    assert.equal(fs.existsSync(localesXmlPath), true);
+    const localesXml = fs.readFileSync(localesXmlPath, 'utf8');
+    assert.match(localesXml, /<locale android:name="en" \/>/);
+    assert.match(localesXml, /<locale android:name="ar" \/>/);
+    assert.match(localesXml, /<locale android:name="nl" \/>/);
+    assert.equal(fs.existsSync(path.join(mainDir, 'res', 'values', 'strings.xml')), true);
+    const defaultStrings = fs.readFileSync(path.join(mainDir, 'res', 'values', 'strings.xml'), 'utf8');
+    assert.match(defaultStrings, /name="studystream_share_label"/);
+    assert.equal(fs.existsSync(path.join(mainDir, 'res', 'values-ar', 'strings.xml')), true);
+    assert.equal(fs.existsSync(path.join(mainDir, 'res', 'values-nl', 'strings.xml')), true);
 
     const manifestOut = fs.readFileSync(path.join(mainDir, 'AndroidManifest.xml'), 'utf8');
     assert.doesNotMatch(manifestOut, /android:extractNativeLibs=/);
     assert.match(manifestOut, /android:requestLegacyExternalStorage="true"/);
+    assert.equal(manifestOut.match(/android:localeConfig="@xml\/locales_config"/g)?.length, 1);
+    assert.equal(manifestOut.match(/android:supportsRtl="true"/g)?.length, 1);
     assert.match(manifestOut, /android\.permission\.WAKE_LOCK/);
     assert.equal(manifestOut.match(/android\.intent\.action\.SEND/g)?.length, 1);
+    assert.match(manifestOut, /android:label="@string\/studystream_share_label"/);
 
     const varsGradleOut = fs.readFileSync(path.join(androidDir, 'variables.gradle'), 'utf8');
     assert.match(varsGradleOut, /minSdkVersion = 24/);
@@ -212,4 +261,113 @@ test('setup-android-native.mjs idempotently injects Java plugin, Share intent, m
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('native-android-locale bridge detects phone system locale, syncs Per-App Language Settings, and receives live localeChanged events', async () => {
+  const {
+    getNativeAndroidLocale,
+    isNativeAndroidLocaleAvailable,
+    openAndroidAppLanguageSettings,
+    resolveSupportedLanguage,
+    setNativeAndroidAppLocale,
+    subscribeNativeLocaleChange,
+  } = await import('./native-android-locale.ts');
+
+  const g = globalThis as unknown as { window?: Record<string, unknown> };
+  const prevWindow = g.window;
+
+  let currentLocale = {
+    languageTag: 'ar-SA',
+    systemLanguageTag: 'ar-SA',
+    source: 'system' as 'system' | 'app_settings',
+    supportsPerAppLanguage: true,
+  };
+  const listeners: Array<(info: typeof currentLocale) => void> = [];
+  let openedSettingsCount = 0;
+
+  try {
+    g.window = {
+      Capacitor: {
+        isNativePlatform: () => true,
+        getPlatform: () => 'android',
+        Plugins: {
+          StudyStreamLocale: {
+            getLocale: async () => ({ ...currentLocale }),
+            setAppLocale: async ({ languageTag }: { languageTag: string }) => {
+              if (!languageTag) {
+                currentLocale = {
+                  ...currentLocale,
+                  languageTag: currentLocale.systemLanguageTag,
+                  source: 'system',
+                };
+              } else {
+                currentLocale = {
+                  ...currentLocale,
+                  languageTag,
+                  source: 'app_settings',
+                };
+              }
+              return { ...currentLocale };
+            },
+            openAppLanguageSettings: async () => {
+              openedSettingsCount += 1;
+              return { opened: true, mode: 'app_locale' as const };
+            },
+            addListener: (_event: string, fn: (info: typeof currentLocale) => void) => {
+              listeners.push(fn);
+              return {
+                remove: () => {
+                  const idx = listeners.indexOf(fn);
+                  if (idx >= 0) listeners.splice(idx, 1);
+                },
+              };
+            },
+          },
+        },
+      },
+    };
+
+    assert.equal(isNativeAndroidLocaleAvailable(), true);
+
+    // 1. Auto-detect phone system language (Arabic)
+    const initial = await getNativeAndroidLocale();
+    assert.equal(initial?.source, 'system');
+    assert.equal(resolveSupportedLanguage(initial?.languageTag), 'ar');
+
+    // 2. Open Android Settings -> Apps -> StudyStream -> Language
+    const openRes = await openAndroidAppLanguageSettings();
+    assert.deepEqual(openRes, { opened: true, mode: 'app_locale' });
+    assert.equal(openedSettingsCount, 1);
+
+    // 3. Receive live localeChanged event when user picks Dutch in Phone Settings -> Apps
+    const received: string[] = [];
+    const unsub = subscribeNativeLocaleChange((info) => {
+      received.push(`${info.source}:${resolveSupportedLanguage(info.languageTag)}`);
+    });
+    assert.equal(listeners.length, 1);
+    listeners[0]({
+      languageTag: 'nl-NL',
+      systemLanguageTag: 'ar-SA',
+      source: 'app_settings',
+      supportsPerAppLanguage: true,
+    });
+    assert.deepEqual(received, ['app_settings:nl']);
+    unsub();
+
+    // 4. Sync in-app language change back to Android 13+ Per-App Language Settings
+    const setFr = await setNativeAndroidAppLocale('fr');
+    assert.equal(setFr?.source, 'app_settings');
+    assert.equal(resolveSupportedLanguage(setFr?.languageTag), 'fr');
+
+    const resetAuto = await setNativeAndroidAppLocale('auto');
+    assert.equal(resetAuto?.source, 'system');
+    assert.equal(resolveSupportedLanguage(resetAuto?.languageTag), 'ar');
+  } finally {
+    if (prevWindow === undefined) {
+      delete g.window;
+    } else {
+      g.window = prevWindow;
+    }
+  }
+});
+
 

@@ -15,6 +15,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         // Capacitor 7 requires local custom plugins to be registered BEFORE super.onCreate()
         registerPlugin(StudyStreamDownloaderPlugin.class);
+        registerPlugin(StudyStreamLocalePlugin.class);
         super.onCreate(savedInstanceState);
         handleIncomingShareIntent(getIntent());
     }

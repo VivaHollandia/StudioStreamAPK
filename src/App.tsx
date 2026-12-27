@@ -28,6 +28,7 @@ import { QueueHistoryView } from './components/QueueHistoryView';
 import { SettingsAccountView } from './components/SettingsAccountView';
 import { TrimSplitView } from './components/TrimSplitView';
 import { api, resolveApiUrl } from './lib/api';
+import { useI18n } from './lib/i18n';
 import { formatBytes } from './lib/media-utils';
 import {
   consumePendingSharedUrl,
@@ -81,6 +82,7 @@ const DEFAULT_SETTINGS: UserSettings = {
 };
 
 export default function App() {
+  const { t } = useI18n();
   const [view, setView] = useState<'landing' | 'studio'>(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get('autostart') === '1' ? 'studio' : 'landing';
@@ -328,12 +330,23 @@ export default function App() {
     );
   }
 
+  const navLabelById: Record<TabId, string> = {
+    overview: t.navOverview,
+    download: t.navDownloader,
+    convert: t.navConverter,
+    docs: t.navDocs,
+    trim: t.navTrim,
+    courses: t.navCourses,
+    search: t.navSearch,
+    queue: t.navQueue,
+    settings: t.navSettings,
+  };
   const currentNav = NAV_ITEMS.find((n) => n.id === activeTab) || NAV_ITEMS[0];
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white dark:bg-slate-900 border-r border-slate-200/80 dark:border-slate-800">
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 lg:start-0 bg-white dark:bg-slate-900 border-e border-slate-200/80 dark:border-slate-800">
         <div className="h-16 px-6 flex items-center justify-between border-b border-slate-100 dark:border-slate-800">
           <button
             type="button"
@@ -362,7 +375,7 @@ export default function App() {
               >
                 <span className="flex items-center gap-3 whitespace-nowrap">
                   <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>{item.label}</span>
+                  <span>{navLabelById[item.id]}</span>
                 </span>
                 {item.id === 'queue' && activeJobsCount > 0 ? (
                   <span className="font-mono text-xs tabular-nums">{activeJobsCount}</span>
@@ -385,7 +398,7 @@ export default function App() {
           {storage && (
             <div className="text-xs">
               <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 tabular-nums">
-                <span>Local Storage</span>
+                <span>{t.localStorage}</span>
                 <span className="font-mono">{formatBytes(storage.totalBytes)}</span>
               </div>
               <div className="mt-1.5 h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
@@ -413,12 +426,12 @@ export default function App() {
               {settings.theme === 'dark' ? (
                 <>
                   <Sun className="w-3.5 h-3.5" aria-hidden="true" />
-                  Light
+                  {t.lightMode}
                 </>
               ) : (
                 <>
                   <Moon className="w-3.5 h-3.5" aria-hidden="true" />
-                  Dark
+                  {t.darkMode}
                 </>
               )}
             </button>
@@ -435,7 +448,7 @@ export default function App() {
       </aside>
 
       {/* Main Content Shell */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
+      <div className="flex-1 lg:ps-64 flex flex-col min-w-0">
         {/* Compact Top Header (safe-area aware for Android status bar & iOS notch) */}
         <header className="sticky top-0 z-20 pt-[env(safe-area-inset-top)] bg-slate-50/95 dark:bg-slate-950/95 backdrop-blur border-b border-slate-200/80 dark:border-slate-800">
           <div className="h-14 px-4 sm:px-8 flex items-center justify-between gap-4">
@@ -444,7 +457,7 @@ export default function App() {
               type="button"
               aria-label="Open navigation menu"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 -ml-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer"
+              className="lg:hidden p-2 -ms-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -455,7 +468,7 @@ export default function App() {
                 /
               </span>
               <span className="font-semibold text-slate-900 dark:text-white">
-                {currentNav.label}
+                {navLabelById[currentNav.id]}
               </span>
             </nav>
           </div>
@@ -471,7 +484,7 @@ export default function App() {
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                YouTube
+                {t.phoneDownloadShort}
               </button>
             )}
             <button
@@ -492,7 +505,7 @@ export default function App() {
               onClick={() => setActiveTab('settings')}
               className="hidden sm:inline-block text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {user ? user.displayName : 'Local Workspace'}
+              {user ? user.displayName : t.localWorkspace}
             </button>
           </div>
           </div>
@@ -645,7 +658,7 @@ export default function App() {
             className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <div className="relative z-10 w-72 max-w-[85vw] bg-white dark:bg-slate-900 h-full px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col border-r border-slate-200 dark:border-slate-800">
+          <div className="relative z-10 w-72 max-w-[85vw] bg-white dark:bg-slate-900 h-full px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col border-e border-slate-200 dark:border-slate-800">
             <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
               <span className="flex items-center gap-2 font-display text-lg font-bold text-slate-900 dark:text-white">
                 <img src="/apple-touch-icon.png" alt="StudyStream logo" className="w-6 h-6 rounded-md shadow-xs" />
@@ -679,7 +692,7 @@ export default function App() {
                     }`}
                   >
                     <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span>{item.label}</span>
+                    <span>{navLabelById[item.id]}</span>
                   </button>
                 );
               })}
@@ -703,7 +716,7 @@ export default function App() {
           >
             <div className="flex items-center justify-between">
               <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-                Keyboard Shortcuts
+                {t.keyboardShortcuts}
               </h2>
               <button
                 type="button"
@@ -717,20 +730,20 @@ export default function App() {
             <div className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
               {NAV_ITEMS.map((item) => (
                 <div key={item.id} className="py-2 flex items-center justify-between">
-                  <span className="text-slate-600 dark:text-slate-300">{item.label}</span>
+                  <span className="text-slate-600 dark:text-slate-300">{navLabelById[item.id]}</span>
                   <kbd className="px-2 py-0.5 font-mono text-xs rounded border border-slate-300 dark:border-slate-700">
                     {item.keyHint}
                   </kbd>
                 </div>
               ))}
               <div className="py-2 flex items-center justify-between">
-                <span className="text-slate-600 dark:text-slate-300">Toggle Dark / Light Theme</span>
+                <span className="text-slate-600 dark:text-slate-300">{t.toggleThemeShortcut}</span>
                 <kbd className="px-2 py-0.5 font-mono text-xs rounded border border-slate-300 dark:border-slate-700">
                   T
                 </kbd>
               </div>
               <div className="py-2 flex items-center justify-between">
-                <span className="text-slate-600 dark:text-slate-300">Open Shortcuts</span>
+                <span className="text-slate-600 dark:text-slate-300">{t.openShortcuts}</span>
                 <kbd className="px-2 py-0.5 font-mono text-xs rounded border border-slate-300 dark:border-slate-700">
                   ?
                 </kbd>
