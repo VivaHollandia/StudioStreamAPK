@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  ArrowDownToLine,
   BookOpen,
   Download,
   FileAudio,
@@ -7,6 +8,7 @@ import {
   Keyboard,
   LayoutDashboard,
   ListChecks,
+  Loader2,
   Menu,
   Moon,
   Scissors,
@@ -36,6 +38,15 @@ import {
   isNativeAndroidDownloaderAvailable,
   subscribeSharedUrl,
 } from './lib/native-android-downloader';
+import {
+  checkForGitHubReleaseUpdate,
+  downloadAndInstallAndroidUpdate,
+  getConfiguredUpdateRepo,
+  isNativeAndroidUpdaterAvailable,
+  subscribeUpdateProgress,
+  type AndroidUpdateProgressEvent,
+  type GitHubUpdateCheckResult,
+} from './lib/native-android-updater';
 import type {
   AuthUser,
   ChapterMark,
@@ -110,6 +121,10 @@ export default function App() {
   const [nativeAndroidReady, setNativeAndroidReady] = useState(() =>
     isNativeAndroidDownloaderAvailable()
   );
+  const [availableUpdate, setAvailableUpdate] = useState<GitHubUpdateCheckResult | null>(null);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+  const [updatingApk, setUpdatingApk] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<AndroidUpdateProgressEvent | null>(null);
 
   const [toast, setToast] = useState<{ id: number; message: string; tone: 'info' | 'error' } | null>(
     null
@@ -181,6 +196,66 @@ export default function App() {
 
     return subscribeSharedUrl(openWithSharedUrl);
   }, []);
+
+  // Android APK: silently check GitHub Releases for newer APK versions on launch
+  useEffect(() => {
+    if (!isNativeAndroidUpdaterAvailable()) return;
+    const repo = getConfiguredUpdateRepo();
+    if (!repo) return;
+
+    const unsubProgress = subscribeUpdateProgress((evt) => {
+      setUpdateProgress(evt);
+      if (evt.status === 'installing' || evt.status === 'error') {
+        setUpdatingApk(false);
+      }
+    });
+
+    const timer = window.setTimeout(() => {
+      void checkForGitHubReleaseUpdate(repo)
+        .then((res) => {
+          if (res.updateAvailable && res.apkUrl) {
+            setAvailableUpdate(res);
+          }
+        })
+        .catch(() => {
+          // Silent background check — never disturb user on offline launch
+        });
+    }, 2500);
+
+    return () => {
+      window.clearTimeout(timer);
+      unsubProgress();
+    };
+  }, []);
+
+  async function handleBannerInstallUpdate() {
+    if (!availableUpdate?.apkUrl) return;
+    setUpdatingApk(true);
+    setUpdateProgress({
+      status: 'downloading',
+      progress: 5,
+      downloadedBytes: 0,
+      totalBytes: availableUpdate.apkSize || 0,
+      message: t.updateDownloading,
+    });
+    try {
+      const res = await downloadAndInstallAndroidUpdate(
+        availableUpdate.apkUrl,
+        availableUpdate.apkName
+      );
+      if (res.status === 'permission_required') {
+        setUpdatingApk(false);
+        setUpdateProgress(null);
+        notify(
+          res.message ||
+            'Allow StudyStream to install updates in Android Settings, then tap Update Now again.'
+        );
+      }
+    } catch (err) {
+      setUpdatingApk(false);
+      notify(err instanceof Error ? err.message : 'Could not download update.', 'error');
+    }
+  }
 
   // Apply Tailwind v4 `.dark` class cleanly on <html>
   useEffect(() => {
@@ -452,30 +527,22 @@ export default function App() {
       {/* Main Content Shell */}
       <div className="flex-1 lg:ps-64 flex flex-col min-w-0">
         {/* Compact Top Header (safe-area aware for Android status bar & iOS notch) */}
-        <header className="sticky top-0 z-20 pt-[env(safe-area-inset-top)] bg-slate-50/95 dark:bg-slate-950/95 backdrop-blur border-b border-slate-200/80 dark:border-slate-800">
-          <div className="h-14 px-4 sm:px-8 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              aria-label="Open navigation menu"
-              onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 -ms-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
+        <header className="sticky top-0 z-20 pt-[env(safe-area-inset-top)] bg-slate-50/90 dark:bg-slate-950/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800">
+          <div className="h-13 sm:h-14 px-4 sm:px-8 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
             <nav aria-label="Breadcrumb" className="text-xs text-slate-500 dark:text-slate-400 truncate flex items-center gap-1.5">
-              <img src="/apple-touch-icon.png" alt="" className="w-4 h-4 rounded-xs shrink-0" />
-              <span>StudyStream</span>
-              <span className="mx-1" aria-hidden="true">
+              <img src="/apple-touch-icon.png" alt="" className="w-5 h-5 rounded-md shrink-0 shadow-xs" />
+              <span className="font-display font-bold text-slate-900 dark:text-white tracking-tight">StudyStream</span>
+              <span className="mx-0.5 text-slate-400" aria-hidden="true">
                 /
               </span>
-              <span className="font-semibold text-slate-900 dark:text-white">
+              <span className="font-semibold text-blue-600 dark:text-blue-400 truncate">
                 {navLabelById[currentNav.id]}
               </span>
             </nav>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             {nativeAndroidReady && (
               <button
                 type="button"
@@ -497,18 +564,19 @@ export default function App() {
                   theme: settings.theme === 'dark' ? 'light' : 'dark',
                 })
               }
-              className="lg:hidden p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer"
+              className="lg:hidden min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer"
             >
               {settings.theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
 
             <button
               type="button"
+              aria-label={user ? user.displayName : t.signInSignUp}
               onClick={() => {
                 setActiveTab('settings');
                 setFocusAccountToken((n) => n + 1);
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[36px] text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <User className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
               <span className="hidden sm:inline">
@@ -520,7 +588,61 @@ export default function App() {
         </header>
 
         {/* Active Tab Viewport */}
-        <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-8 pt-8 pb-[max(2rem,env(safe-area-inset-bottom))]">
+        <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-8 pt-6 sm:pt-8 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-8">
+          {availableUpdate?.updateAvailable && !updateBannerDismissed && (
+            <div className="mb-5 rounded-2xl bg-blue-50/90 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800/80 p-4 space-y-2.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <ArrowDownToLine
+                    className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                      {t.updateAvailableTitle} — v{availableUpdate.latestVersion}
+                    </p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                      Current: v{availableUpdate.currentVersion}
+                      {availableUpdate.apkSize ? ` · ${formatBytes(availableUpdate.apkSize)}` : ''}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={updatingApk}
+                    onClick={() => void handleBannerInstallUpdate()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
+                  >
+                    {updatingApk ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <ArrowDownToLine className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                    {updatingApk ? `${updateProgress?.progress ?? 0}%` : t.updateNowBtn}
+                  </button>
+                  {!updatingApk && (
+                    <button
+                      type="button"
+                      aria-label={t.close}
+                      onClick={() => setUpdateBannerDismissed(true)}
+                      className="p-1.5 rounded-lg text-slate-500 hover:bg-blue-100 dark:hover:bg-blue-900/60 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+              {updatingApk && updateProgress && (
+                <div className="h-1.5 rounded-full bg-blue-200/80 dark:bg-blue-900 overflow-hidden">
+                  <div
+                    className="h-full bg-blue-600 dark:bg-blue-400 rounded-full transition-all duration-200"
+                    style={{ width: `${Math.max(4, Math.min(100, updateProgress.progress))}%` }}
+                  />
+                </div>
+              )}
+            </div>
+          )}
           <AnimatePresence mode="wait">
             <motion.div
               key={activeTab}
@@ -660,55 +782,317 @@ export default function App() {
         </main>
       </div>
 
-      {/* Mobile Navigation Drawer */}
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-40 lg:hidden flex">
-          <div
-            className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs"
-            onClick={() => setMobileMenuOpen(false)}
-          />
-          <div className="relative z-10 w-72 max-w-[85vw] bg-white dark:bg-slate-900 h-full px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col border-e border-slate-200 dark:border-slate-800">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
-              <span className="flex items-center gap-2 font-display text-lg font-bold text-slate-900 dark:text-white">
-                <img src="/apple-touch-icon.png" alt="StudyStream logo" className="w-6 h-6 rounded-md shadow-xs" />
-                StudyStream
-              </span>
-              <button
-                type="button"
-                aria-label="Close navigation menu"
-                onClick={() => setMobileMenuOpen(false)}
-                className="p-2 rounded-lg text-slate-500 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <nav className="mt-4 space-y-1 flex-1">
-              {NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveTab(item.id);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`w-full flex items-center gap-3 px-3 py-3 text-sm font-medium rounded-xl cursor-pointer ${
-                      active
-                        ? 'bg-blue-600 text-white'
-                        : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span>{navLabelById[item.id]}</span>
-                  </button>
-                );
-              })}
-            </nav>
-          </div>
+      {/* Modern Floating Mobile Bottom Navigation Bar (replaces upper-left hamburger menu) */}
+      <nav
+        aria-label="Mobile bottom navigation"
+        className="fixed inset-x-0 bottom-0 z-30 lg:hidden px-3 pb-[max(0.65rem,env(safe-area-inset-bottom))] pt-1 pointer-events-none"
+      >
+        <div className="pointer-events-auto max-w-md mx-auto rounded-2xl bg-white/92 dark:bg-slate-900/92 backdrop-blur-xl border border-slate-200/90 dark:border-slate-700/80 shadow-[0_10px_32px_-6px_rgba(15,23,42,0.18)] dark:shadow-[0_12px_36px_-6px_rgba(0,0,0,0.65)] px-1.5 py-1.5 grid grid-cols-5 items-end">
+          {/* 1. Overview */}
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('overview');
+              setMobileMenuOpen(false);
+            }}
+            aria-current={activeTab === 'overview' && !mobileMenuOpen ? 'page' : undefined}
+            className="relative flex flex-col items-center justify-center min-h-[48px] py-1 px-1 rounded-xl transition-colors cursor-pointer"
+          >
+            {activeTab === 'overview' && !mobileMenuOpen && (
+              <motion.span
+                layoutId="mobileBottomNavPill"
+                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                className="absolute inset-x-1.5 inset-y-0.5 rounded-xl bg-blue-600/10 dark:bg-blue-500/20"
+              />
+            )}
+            <LayoutDashboard
+              className={`relative z-10 w-5 h-5 transition-transform ${
+                activeTab === 'overview' && !mobileMenuOpen
+                  ? 'text-blue-600 dark:text-blue-400 scale-105'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+              aria-hidden="true"
+            />
+            <span
+              className={`relative z-10 mt-1 text-[10px] font-semibold tracking-tight truncate max-w-full ${
+                activeTab === 'overview' && !mobileMenuOpen
+                  ? 'text-blue-600 dark:text-blue-400'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              {t.navOverview}
+            </span>
+          </button>
+
+          {/* 2. Course Library */}
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('courses');
+              setMobileMenuOpen(false);
+            }}
+            aria-current={activeTab === 'courses' && !mobileMenuOpen ? 'page' : undefined}
+            className="relative flex flex-col items-center justify-center min-h-[48px] py-1 px-1 rounded-xl transition-colors cursor-pointer"
+          >
+            {activeTab === 'courses' && !mobileMenuOpen && (
+              <motion.span
+                layoutId="mobileBottomNavPill"
+                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                className="absolute inset-x-1.5 inset-y-0.5 rounded-xl bg-blue-600/10 dark:bg-blue-500/20"
+              />
+            )}
+            <BookOpen
+              className={`relative z-10 w-5 h-5 transition-transform ${
+                activeTab === 'courses' && !mobileMenuOpen
+                  ? 'text-blue-600 dark:text-blue-400 scale-105'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+              aria-hidden="true"
+            />
+            <span
+              className={`relative z-10 mt-1 text-[10px] font-semibold tracking-tight truncate max-w-full ${
+                activeTab === 'courses' && !mobileMenuOpen
+                  ? 'text-blue-600 dark:text-blue-400'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              {t.navCourses}
+            </span>
+          </button>
+
+          {/* 3. Elevated Center Primary Action: Downloader */}
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('download');
+              setMobileMenuOpen(false);
+            }}
+            aria-current={activeTab === 'download' && !mobileMenuOpen ? 'page' : undefined}
+            className="relative flex flex-col items-center justify-end min-h-[48px] pb-1 px-1 cursor-pointer group"
+          >
+            <span
+              className={`-mt-6 w-12 h-12 rounded-2xl flex items-center justify-center text-white shadow-lg ring-4 ring-slate-50 dark:ring-slate-950 transition-transform active:scale-95 ${
+                activeTab === 'download' && !mobileMenuOpen
+                  ? 'bg-gradient-to-br from-blue-600 via-blue-600 to-indigo-600 shadow-blue-600/40 scale-105'
+                  : 'bg-gradient-to-br from-blue-600 to-indigo-600 shadow-blue-600/25 group-hover:scale-105'
+              }`}
+            >
+              <Download className="w-5 h-5" aria-hidden="true" />
+            </span>
+            <span
+              className={`mt-1 text-[10px] font-semibold tracking-tight truncate max-w-full ${
+                activeTab === 'download' && !mobileMenuOpen
+                  ? 'text-blue-600 dark:text-blue-400'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {t.phoneDownloadShort}
+            </span>
+          </button>
+
+          {/* 4. Queue & History */}
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('queue');
+              setMobileMenuOpen(false);
+            }}
+            aria-current={activeTab === 'queue' && !mobileMenuOpen ? 'page' : undefined}
+            className="relative flex flex-col items-center justify-center min-h-[48px] py-1 px-1 rounded-xl transition-colors cursor-pointer"
+          >
+            {activeTab === 'queue' && !mobileMenuOpen && (
+              <motion.span
+                layoutId="mobileBottomNavPill"
+                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                className="absolute inset-x-1.5 inset-y-0.5 rounded-xl bg-blue-600/10 dark:bg-blue-500/20"
+              />
+            )}
+            <span className="relative z-10">
+              <ListChecks
+                className={`w-5 h-5 transition-transform ${
+                  activeTab === 'queue' && !mobileMenuOpen
+                    ? 'text-blue-600 dark:text-blue-400 scale-105'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+                aria-hidden="true"
+              />
+              {activeJobsCount > 0 && (
+                <span className="absolute -top-1.5 -end-2.5 min-w-[16px] h-4 px-1 rounded-full bg-blue-600 text-white text-[9px] font-mono font-bold flex items-center justify-center tabular-nums">
+                  {activeJobsCount}
+                </span>
+              )}
+            </span>
+            <span
+              className={`relative z-10 mt-1 text-[10px] font-semibold tracking-tight truncate max-w-full ${
+                activeTab === 'queue' && !mobileMenuOpen
+                  ? 'text-blue-600 dark:text-blue-400'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              {t.navQueue}
+            </span>
+          </button>
+
+          {/* 5. Hamburger Menu (opens modern slide-up tool sheet) */}
+          <button
+            type="button"
+            aria-label={mobileMenuOpen ? t.close : t.navMenu}
+            aria-expanded={mobileMenuOpen}
+            onClick={() => setMobileMenuOpen((open) => !open)}
+            className="relative flex flex-col items-center justify-center min-h-[48px] py-1 px-1 rounded-xl transition-colors cursor-pointer"
+          >
+            {mobileMenuOpen && (
+              <motion.span
+                layoutId="mobileBottomNavPill"
+                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                className="absolute inset-x-1.5 inset-y-0.5 rounded-xl bg-blue-600/10 dark:bg-blue-500/20"
+              />
+            )}
+            {mobileMenuOpen ? (
+              <X
+                className="relative z-10 w-5 h-5 text-blue-600 dark:text-blue-400"
+                aria-hidden="true"
+              />
+            ) : (
+              <Menu
+                className={`relative z-10 w-5 h-5 ${
+                  ['convert', 'docs', 'trim', 'search', 'settings'].includes(activeTab)
+                    ? 'text-blue-600 dark:text-blue-400'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+                aria-hidden="true"
+              />
+            )}
+            <span
+              className={`relative z-10 mt-1 text-[10px] font-semibold tracking-tight truncate max-w-full ${
+                mobileMenuOpen || ['convert', 'docs', 'trim', 'search', 'settings'].includes(activeTab)
+                  ? 'text-blue-600 dark:text-blue-400'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              {t.navMenu}
+            </span>
+          </button>
         </div>
-      )}
+      </nav>
+
+      {/* Modern Slide-Up Navigation Sheet (triggered from Bottom Nav Bar Hamburger) */}
+      <AnimatePresence>
+        {mobileMenuOpen && (
+          <div className="fixed inset-0 z-40 lg:hidden flex flex-col justify-end">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs"
+              onClick={() => setMobileMenuOpen(false)}
+            />
+            <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-label="StudyStream tools menu"
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', stiffness: 360, damping: 34 }}
+              className="relative z-10 w-full max-w-lg mx-auto rounded-t-3xl bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 px-5 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl space-y-5"
+            >
+              <div className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto" />
+
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src="/apple-touch-icon.png"
+                    alt="StudyStream logo"
+                    className="w-7 h-7 rounded-lg shadow-xs"
+                  />
+                  <span className="font-display text-base font-bold text-slate-900 dark:text-white">
+                    StudyStream
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close navigation menu"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <nav aria-label="All StudyStream tools" className="grid grid-cols-3 gap-2.5">
+                {NAV_ITEMS.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab(item.id);
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`flex flex-col items-center justify-center gap-2 p-3 min-h-[76px] rounded-2xl border text-center transition-all active:scale-[0.97] cursor-pointer ${
+                        active
+                          ? 'bg-blue-600 border-blue-600 text-white shadow-md shadow-blue-600/20'
+                          : 'bg-slate-50/90 dark:bg-slate-950/70 border-slate-200/80 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-blue-300 dark:hover:border-blue-700'
+                      }`}
+                    >
+                      <span
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+                          active
+                            ? 'bg-white/20 text-white'
+                            : 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-2xs'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      </span>
+                      <span className="text-[11px] font-semibold leading-tight line-clamp-1">
+                        {navLabelById[item.id]}
+                      </span>
+                    </button>
+                  );
+                })}
+              </nav>
+
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+                {storage ? (
+                  <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                    <span>{t.localStorage}:</span>{' '}
+                    <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                      {formatBytes(storage.totalBytes)}
+                    </span>
+                  </div>
+                ) : (
+                  <span className="text-xs text-slate-500 dark:text-slate-400">StudyStream</span>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleUpdateSettings({
+                      theme: settings.theme === 'dark' ? 'light' : 'dark',
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  {settings.theme === 'dark' ? (
+                    <>
+                      <Sun className="w-3.5 h-3.5" aria-hidden="true" />
+                      {t.lightMode}
+                    </>
+                  ) : (
+                    <>
+                      <Moon className="w-3.5 h-3.5" aria-hidden="true" />
+                      {t.darkMode}
+                    </>
+                  )}
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Keyboard Shortcuts Modal */}
       {shortcutsOpen && (
@@ -777,7 +1161,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className={`fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-5 z-50 max-w-sm px-4 py-3 rounded-xl text-xs font-medium shadow-lg border ${
+          className={`fixed bottom-[calc(5.75rem+env(safe-area-inset-bottom))] lg:bottom-5 end-4 sm:end-5 z-50 max-w-sm px-4 py-3 rounded-xl text-xs font-medium shadow-lg border ${
             toast.tone === 'error'
               ? 'bg-red-600 text-white border-red-700'
               : 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-800 dark:border-slate-200'

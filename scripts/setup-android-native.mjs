@@ -31,7 +31,12 @@ export function applyAndroidNativePatch(options = {}) {
   // 1. Copy native Java plugins & MainActivity
   const javaDestDir = path.join(androidDir, 'app', 'src', 'main', 'java', 'com', 'studystream', 'app');
   fs.mkdirSync(javaDestDir, { recursive: true });
-  for (const filename of ['StudyStreamDownloaderPlugin.java', 'StudyStreamLocalePlugin.java', 'MainActivity.java']) {
+  for (const filename of [
+    'StudyStreamDownloaderPlugin.java',
+    'StudyStreamLocalePlugin.java',
+    'StudyStreamUpdaterPlugin.java',
+    'MainActivity.java',
+  ]) {
     const src = path.join(nativeSrcDir, filename);
     if (!fs.existsSync(src)) {
       throw new Error(`Missing native Android source file: ${src}`);
@@ -58,6 +63,29 @@ ${SUPPORTED_ANDROID_LOCALES.map((loc) => `    <locale android:name="${loc.code}"
 </locale-config>
 `;
   fs.writeFileSync(path.join(resXmlDir, 'locales_config.xml'), localesConfigXml, 'utf8');
+
+  // 1c. Ensure FileProvider exposes cache/updates/ so StudyStreamUpdaterPlugin can launch PackageInstaller
+  const filePathsXmlPath = path.join(resXmlDir, 'file_paths.xml');
+  const updateCachePathEntry = '    <cache-path name="studystream_updates" path="updates/" />';
+  if (fs.existsSync(filePathsXmlPath)) {
+    let filePathsXml = fs.readFileSync(filePathsXmlPath, 'utf8');
+    if (!filePathsXml.includes('name="studystream_updates"')) {
+      filePathsXml = filePathsXml.replace(/<\/paths>/, `${updateCachePathEntry}\n</paths>`);
+      fs.writeFileSync(filePathsXmlPath, filePathsXml, 'utf8');
+    }
+  } else {
+    fs.writeFileSync(
+      filePathsXmlPath,
+      `<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <external-path name="my_images" path="." />
+    <cache-path name="my_cache_images" path="." />
+${updateCachePathEntry}
+</paths>
+`,
+      'utf8'
+    );
+  }
 
   // Ensure default English values/strings.xml defines studystream_share_label
   const defaultValuesDir = path.join(resDir, 'values');
@@ -108,6 +136,7 @@ ${SUPPORTED_ANDROID_LOCALES.map((loc) => `    <locale android:name="${loc.code}"
   const requiredPermissions = [
     '<uses-permission android:name="android.permission.INTERNET" />',
     '<uses-permission android:name="android.permission.WAKE_LOCK" />',
+    '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />',
     '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />',
   ];
   for (const permTag of requiredPermissions) {
@@ -176,12 +205,40 @@ ${SUPPORTED_ANDROID_LOCALES.map((loc) => `    <locale android:name="${loc.code}"
     fs.writeFileSync(variablesGradlePath, varsGradle, 'utf8');
   }
 
-  // 4. Optional keystore support (android-native/studystream.keystore)
+  // 4. Optional keystore support (android-native/studystream.keystore or pre-decoded android/app/studystream.keystore)
   const keystoreSrc = path.join(nativeSrcDir, 'studystream.keystore');
-  const hasKeystore = fs.existsSync(keystoreSrc);
-  if (hasKeystore) {
-    fs.copyFileSync(keystoreSrc, path.join(androidDir, 'app', 'studystream.keystore'));
+  const keystoreDest = path.join(androidDir, 'app', 'studystream.keystore');
+  if (fs.existsSync(keystoreSrc)) {
+    fs.copyFileSync(keystoreSrc, keystoreDest);
   }
+  const hasKeystore = fs.existsSync(keystoreDest);
+
+  // 4b. Compute versionName and monotonically increasing versionCode for GitHub Releases auto-updates
+  let pkgVersion = '1.0.0';
+  const pkgJsonPath = path.join(rootDir, 'package.json');
+  if (fs.existsSync(pkgJsonPath)) {
+    try {
+      const parsedPkg = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8'));
+      if (typeof parsedPkg?.version === 'string' && parsedPkg.version.trim()) {
+        pkgVersion = parsedPkg.version.trim();
+      }
+    } catch {
+      // Keep default version
+    }
+  }
+  const rawVersionName = String(
+    options.versionName || process.env.STUDYSTREAM_VERSION_NAME || pkgVersion
+  )
+    .trim()
+    .replace(/^v/i, '');
+  const versionName = /^[0-9A-Za-z._-]+$/.test(rawVersionName) ? rawVersionName : pkgVersion;
+  const verParts = versionName.split(/[^0-9]+/).map((n) => Number.parseInt(n, 10) || 0);
+  const derivedCode = Math.max(1, (verParts[0] || 0) * 10000 + (verParts[1] || 0) * 100 + (verParts[2] || 0));
+  const rawVersionCode = Number.parseInt(
+    String(options.versionCode || process.env.STUDYSTREAM_VERSION_CODE || derivedCode),
+    10
+  );
+  const versionCode = Number.isFinite(rawVersionCode) && rawVersionCode > 0 ? rawVersionCode : derivedCode;
 
   // 5. Patch android/app/build.gradle idempotently
   const appGradlePath = path.join(androidDir, 'app', 'build.gradle');
@@ -220,6 +277,8 @@ ${MARKER_START}
 android {
     defaultConfig {
         minSdkVersion 24
+        versionCode ${versionCode}
+        versionName "${versionName}"
         ndk {
             abiFilters ${abiQuoted}
         }
@@ -248,6 +307,8 @@ ${MARKER_END}
     appGradlePath,
     abis: resolvedAbis,
     hasKeystore,
+    versionName,
+    versionCode,
     youtubeDlVersion: YOUTUBEDL_ANDROID_VERSION,
   };
 }

@@ -221,6 +221,7 @@ test('setup-android-native.mjs idempotently injects Java plugins, Per-App Langua
     const javaDir = path.join(mainDir, 'java', 'com', 'studystream', 'app');
     assert.equal(fs.existsSync(path.join(javaDir, 'StudyStreamDownloaderPlugin.java')), true);
     assert.equal(fs.existsSync(path.join(javaDir, 'StudyStreamLocalePlugin.java')), true);
+    assert.equal(fs.existsSync(path.join(javaDir, 'StudyStreamUpdaterPlugin.java')), true);
     assert.equal(fs.existsSync(path.join(javaDir, 'MainActivity.java')), true);
 
     const localesXmlPath = path.join(mainDir, 'res', 'xml', 'locales_config.xml');
@@ -229,6 +230,10 @@ test('setup-android-native.mjs idempotently injects Java plugins, Per-App Langua
     assert.match(localesXml, /<locale android:name="en" \/>/);
     assert.match(localesXml, /<locale android:name="ar" \/>/);
     assert.match(localesXml, /<locale android:name="nl" \/>/);
+
+    const filePathsXml = fs.readFileSync(path.join(mainDir, 'res', 'xml', 'file_paths.xml'), 'utf8');
+    assert.match(filePathsXml, /<cache-path name="studystream_updates" path="updates\/" \/>/);
+
     assert.equal(fs.existsSync(path.join(mainDir, 'res', 'values', 'strings.xml')), true);
     const defaultStrings = fs.readFileSync(path.join(mainDir, 'res', 'values', 'strings.xml'), 'utf8');
     assert.match(defaultStrings, /name="studystream_share_label"/);
@@ -241,6 +246,7 @@ test('setup-android-native.mjs idempotently injects Java plugins, Per-App Langua
     assert.equal(manifestOut.match(/android:localeConfig="@xml\/locales_config"/g)?.length, 1);
     assert.equal(manifestOut.match(/android:supportsRtl="true"/g)?.length, 1);
     assert.match(manifestOut, /android\.permission\.WAKE_LOCK/);
+    assert.match(manifestOut, /android\.permission\.REQUEST_INSTALL_PACKAGES/);
     assert.equal(manifestOut.match(/android\.intent\.action\.SEND/g)?.length, 1);
     assert.match(manifestOut, /android:label="@string\/studystream_share_label"/);
 
@@ -249,6 +255,8 @@ test('setup-android-native.mjs idempotently injects Java plugins, Per-App Langua
 
     const appGradleOut = fs.readFileSync(path.join(appDir, 'build.gradle'), 'utf8');
     assert.match(appGradleOut, /minSdkVersion 24/);
+    assert.match(appGradleOut, /versionCode \d+/);
+    assert.match(appGradleOut, /versionName "[0-9]+\.[0-9]+\.[0-9]+"/);
     assert.match(appGradleOut, /io\.github\.junkfood02\.youtubedl-android:library:0\.18\.1/);
     assert.match(appGradleOut, /io\.github\.junkfood02\.youtubedl-android:ffmpeg:0\.18\.1/);
     assert.match(appGradleOut, /useLegacyPackaging = true/);
@@ -369,5 +377,114 @@ test('native-android-locale bridge detects phone system locale, syncs Per-App La
     }
   }
 });
+
+test('native-android-updater validates GitHub repos/APK URLs, compares versions, and runs native update flow', async () => {
+  const {
+    checkForGitHubReleaseUpdate,
+    compareVersions,
+    downloadAndInstallAndroidUpdate,
+    getInstalledAppVersion,
+    isAllowedGitHubApkUrl,
+    isNativeAndroidUpdaterAvailable,
+    parseGitHubRepo,
+    subscribeUpdateProgress,
+  } = await import('./native-android-updater.ts');
+
+  assert.equal(parseGitHubRepo('octocat/studystream'), 'octocat/studystream');
+  assert.equal(parseGitHubRepo('https://github.com/octocat/studystream.git'), 'octocat/studystream');
+  assert.equal(parseGitHubRepo('https://evil.com/octocat/studystream'), null);
+  assert.equal(parseGitHubRepo('invalid-repo'), null);
+
+  assert.equal(compareVersions('v1.2.0', '1.1.0'), 1);
+  assert.equal(compareVersions('1.1.0', '1.1.0'), 0);
+  assert.equal(compareVersions('1.0.9', '1.1.0'), -1);
+
+  assert.equal(
+    isAllowedGitHubApkUrl('https://github.com/octocat/studystream/releases/download/v1.2.0/StudyStream.apk'),
+    true
+  );
+  assert.equal(
+    isAllowedGitHubApkUrl('https://objects.githubusercontent.com/github-production-release-asset/app.apk'),
+    true
+  );
+  assert.equal(isAllowedGitHubApkUrl('http://github.com/octocat/app.apk'), false);
+  assert.equal(isAllowedGitHubApkUrl('https://evil.example.com/fake.apk'), false);
+
+  const g = globalThis as unknown as { window?: Record<string, unknown> };
+  const prevWindow = g.window;
+  const progressListeners: Array<(evt: { status: 'downloading' | 'installing' | 'error'; progress: number; downloadedBytes: number; totalBytes: number; message: string }) => void> = [];
+
+  try {
+    g.window = {
+      Capacitor: {
+        isNativePlatform: () => true,
+        getPlatform: () => 'android',
+        Plugins: {
+          StudyStreamUpdater: {
+            getAppVersion: async () => ({
+              packageName: 'com.studystream.app',
+              versionName: '1.1.0',
+              versionCode: 10100,
+            }),
+            checkForUpdate: async ({ repo }: { repo: string }) => ({
+              updateAvailable: true,
+              currentVersion: '1.1.0',
+              currentVersionCode: 10100,
+              latestVersion: '1.2.0',
+              tagName: 'v1.2.0',
+              releaseName: `StudyStream ${repo} v1.2.0`,
+              apkUrl: `https://github.com/${repo}/releases/download/v1.2.0/StudyStream-Android-OnPhone.apk`,
+              apkName: 'StudyStream-Android-OnPhone.apk',
+              apkSize: 82_000_000,
+            }),
+            downloadAndInstallUpdate: async () => {
+              for (const fn of progressListeners) {
+                fn({
+                  status: 'downloading',
+                  progress: 55,
+                  downloadedBytes: 45_000_000,
+                  totalBytes: 82_000_000,
+                  message: 'Downloading update...',
+                });
+              }
+              return { status: 'installing' as const, fileName: 'StudyStream-Android-OnPhone.apk', bytes: 82_000_000 };
+            },
+            addListener: (_event: string, fn: (evt: { status: 'downloading' | 'installing' | 'error'; progress: number; downloadedBytes: number; totalBytes: number; message: string }) => void) => {
+              progressListeners.push(fn);
+              return { remove: () => {} };
+            },
+          },
+        },
+      },
+    };
+
+    assert.equal(isNativeAndroidUpdaterAvailable(), true);
+    const ver = await getInstalledAppVersion();
+    assert.equal(ver.versionName, '1.1.0');
+
+    const check = await checkForGitHubReleaseUpdate('octocat/studystream');
+    assert.equal(check.updateAvailable, true);
+    assert.equal(check.latestVersion, '1.2.0');
+
+    const seenPct: number[] = [];
+    const unsub = subscribeUpdateProgress((evt) => seenPct.push(evt.progress));
+    const installRes = await downloadAndInstallAndroidUpdate(check.apkUrl!, check.apkName);
+    assert.equal(installRes.status, 'installing');
+    assert.deepEqual(seenPct, [55]);
+    unsub();
+
+    await assert.rejects(
+      () => downloadAndInstallAndroidUpdate('https://evil.example.com/bad.apk'),
+      /Blocked unsafe APK/
+    );
+  } finally {
+    if (prevWindow === undefined) {
+      delete g.window;
+    } else {
+      g.window = prevWindow;
+    }
+  }
+});
+
 
 

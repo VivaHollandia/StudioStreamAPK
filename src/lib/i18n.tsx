@@ -35,6 +35,7 @@ export interface TranslationDict {
   navSearch: string;
   navQueue: string;
   navSettings: string;
+  navMenu: string;
   // Shell & Common
   localStorage: string;
   localWorkspace: string;
@@ -105,6 +106,15 @@ export interface TranslationDict {
   languageManualLabel: string;
   languageChangedToast: string;
   languageSettingsOpenedToast: string;
+  // GitHub Releases Auto-Update
+  updateSectionTitle: string;
+  updateSectionDesc: string;
+  updateAvailableTitle: string;
+  updateCheckBtn: string;
+  updateCheckingBtn: string;
+  updateNowBtn: string;
+  updateDownloading: string;
+  updateUpToDate: string;
 }
 
 const TRANSLATIONS: Record<SupportedLanguage, TranslationDict> = {
@@ -118,6 +128,7 @@ const TRANSLATIONS: Record<SupportedLanguage, TranslationDict> = {
     navSearch: 'Course Search',
     navQueue: 'Queue & History',
     navSettings: 'Settings',
+    navMenu: 'Menu',
     localStorage: 'Local Storage',
     localWorkspace: 'Local Workspace',
     signInSignUp: 'Sign In / Sign Up',
@@ -187,6 +198,15 @@ const TRANSLATIONS: Record<SupportedLanguage, TranslationDict> = {
     languageManualLabel: 'Preferred Language',
     languageChangedToast: 'App language updated.',
     languageSettingsOpenedToast: 'Opened Android App Language Settings.',
+    updateSectionTitle: 'App Updates (GitHub Releases)',
+    updateSectionDesc:
+      'StudyStream checks your GitHub Releases for new Android APK builds and installs updates directly on your phone.',
+    updateAvailableTitle: 'New StudyStream update available',
+    updateCheckBtn: 'Check for Updates',
+    updateCheckingBtn: 'Checking...',
+    updateNowBtn: 'Update Now',
+    updateDownloading: 'Downloading APK update...',
+    updateUpToDate: 'You are on the latest version.',
   },
   ar: {
     navOverview: 'نظرة عامة',
@@ -198,6 +218,7 @@ const TRANSLATIONS: Record<SupportedLanguage, TranslationDict> = {
     navSearch: 'بحث الدورات',
     navQueue: 'القائمة والسجل',
     navSettings: 'الإعدادات',
+    navMenu: 'المزيد',
     localStorage: 'التخزين المحلي',
     localWorkspace: 'مساحة العمل المحلية',
     signInSignUp: 'تسجيل الدخول / إنشاء حساب',
@@ -265,6 +286,15 @@ const TRANSLATIONS: Record<SupportedLanguage, TranslationDict> = {
     languageManualLabel: 'اللغة المفضلة',
     languageChangedToast: 'تم تحديث لغة التطبيق.',
     languageSettingsOpenedToast: 'تم فتح إعدادات لغة التطبيق في أندرويد.',
+    updateSectionTitle: 'تحديثات التطبيق (GitHub Releases)',
+    updateSectionDesc:
+      'يتحقق StudyStream من إصدارات GitHub لتنزيل وتثبيت أحدث نسخة APK مباشرة على هاتفك.',
+    updateAvailableTitle: 'يتوفر تحديث جديد لتطبيق StudyStream',
+    updateCheckBtn: 'التحقق من التحديثات',
+    updateCheckingBtn: 'جارٍ التحقق...',
+    updateNowBtn: 'تحديث الآن',
+    updateDownloading: 'جارٍ تنزيل التحديث...',
+    updateUpToDate: 'أنت تستخدم أحدث إصدار.',
   },
   nl: {
     navOverview: 'Overzicht',
@@ -276,6 +306,7 @@ const TRANSLATIONS: Record<SupportedLanguage, TranslationDict> = {
     navSearch: 'Cursussen zoeken',
     navQueue: 'Wachtrij & Geschiedenis',
     navSettings: 'Instellingen',
+    navMenu: 'Menu',
     localStorage: 'Lokale opslag',
     localWorkspace: 'Lokale werkruimte',
     signInSignUp: 'Inloggen / Aanmelden',
@@ -343,6 +374,15 @@ const TRANSLATIONS: Record<SupportedLanguage, TranslationDict> = {
     languageManualLabel: 'Voorkeurstaal',
     languageChangedToast: 'App-taal bijgewerkt.',
     languageSettingsOpenedToast: 'Android App-taalinstellingen geopend.',
+    updateSectionTitle: 'App-updates (GitHub Releases)',
+    updateSectionDesc:
+      'StudyStream controleert GitHub Releases op nieuwe Android APK-versies en installeert updates direct op je telefoon.',
+    updateAvailableTitle: 'Nieuwe StudyStream-update beschikbaar',
+    updateCheckBtn: 'Controleren op updates',
+    updateCheckingBtn: 'Controleren...',
+    updateNowBtn: 'Nu updaten',
+    updateDownloading: 'APK-update downloaden...',
+    updateUpToDate: 'Je gebruikt de nieuwste versie.',
   },
   fr: {
     navOverview: 'Aperçu',
@@ -354,6 +394,7 @@ const TRANSLATIONS: Record<SupportedLanguage, TranslationDict> = {
     navSearch: 'Rechercher',
     navQueue: 'File & Historique',
     navSettings: 'Paramètres',
+    navMenu: 'Menu',
     localStorage: 'Stockage local',
     localWorkspace: 'Espace local',
     signInSignUp: 'Connexion / Inscription',
@@ -421,6 +462,15 @@ const TRANSLATIONS: Record<SupportedLanguage, TranslationDict> = {
     languageManualLabel: 'Langue préférée',
     languageChangedToast: 'Langue de l’application mise à jour.',
     languageSettingsOpenedToast: 'Paramètres de langue Android ouverts.',
+    updateSectionTitle: 'Mises à jour (GitHub Releases)',
+    updateSectionDesc:
+      'StudyStream vérifie vos GitHub Releases pour télécharger et installer les nouvelles versions APK directement sur Android.',
+    updateAvailableTitle: 'Nouvelle mise à jour StudyStream disponible',
+    updateCheckBtn: 'Vérifier les mises à jour',
+    updateCheckingBtn: 'Vérification...',
+    updateNowBtn: 'Mettre à jour',
+    updateDownloading: 'Téléchargement de la mise à jour...',
+    updateUpToDate: 'Vous utilisez la dernière version.',
   },
   de: {
     navOverview: 'Übersicht',
@@ -432,6 +482,7 @@ const TRANSLATIONS: Record<SupportedLanguage, TranslationDict> = {
     navSearch: 'Kurssuche',
     navQueue: 'Warteschlange',
     navSettings: 'Einstellungen',
+    navMenu: 'Menü',
     localStorage: 'Lokaler Speicher',
     localWorkspace: 'Lokaler Arbeitsbereich',
     signInSignUp: 'Anmelden / Registrieren',
@@ -499,6 +550,15 @@ const TRANSLATIONS: Record<SupportedLanguage, TranslationDict> = {
     languageManualLabel: 'Bevorzugte Sprache',
     languageChangedToast: 'App-Sprache aktualisiert.',
     languageSettingsOpenedToast: 'Android-Spracheinstellungen geöffnet.',
+    updateSectionTitle: 'App-Updates (GitHub Releases)',
+    updateSectionDesc:
+      'StudyStream prüft GitHub Releases auf neue Android-APKs und installiert Updates direkt auf deinem Handy.',
+    updateAvailableTitle: 'Neues StudyStream-Update verfügbar',
+    updateCheckBtn: 'Nach Updates suchen',
+    updateCheckingBtn: 'Suche läuft...',
+    updateNowBtn: 'Jetzt aktualisieren',
+    updateDownloading: 'APK-Update wird heruntergeladen...',
+    updateUpToDate: 'Du verwendest die neueste Version.',
   },
   es: {
     navOverview: 'Resumen',
@@ -510,6 +570,7 @@ const TRANSLATIONS: Record<SupportedLanguage, TranslationDict> = {
     navSearch: 'Buscar Cursos',
     navQueue: 'Cola e Historial',
     navSettings: 'Ajustes',
+    navMenu: 'Menú',
     localStorage: 'Almacenamiento local',
     localWorkspace: 'Espacio local',
     signInSignUp: 'Iniciar sesión / Registro',
@@ -577,6 +638,15 @@ const TRANSLATIONS: Record<SupportedLanguage, TranslationDict> = {
     languageManualLabel: 'Idioma preferido',
     languageChangedToast: 'Idioma de la aplicación actualizado.',
     languageSettingsOpenedToast: 'Se abrieron los ajustes de idioma de Android.',
+    updateSectionTitle: 'Actualizaciones (GitHub Releases)',
+    updateSectionDesc:
+      'StudyStream busca nuevas versiones APK en GitHub Releases e instala actualizaciones directamente en tu teléfono.',
+    updateAvailableTitle: 'Nueva actualización de StudyStream disponible',
+    updateCheckBtn: 'Buscar actualizaciones',
+    updateCheckingBtn: 'Comprobando...',
+    updateNowBtn: 'Actualizar ahora',
+    updateDownloading: 'Descargando actualización APK...',
+    updateUpToDate: 'Ya tienes la última versión.',
   },
   tr: {
     navOverview: 'Genel Bakış',
@@ -588,6 +658,7 @@ const TRANSLATIONS: Record<SupportedLanguage, TranslationDict> = {
     navSearch: 'Kurs Ara',
     navQueue: 'Sıra ve Geçmiş',
     navSettings: 'Ayarlar',
+    navMenu: 'Menü',
     localStorage: 'Yerel Depolama',
     localWorkspace: 'Yerel Çalışma Alanı',
     signInSignUp: 'Giriş / Kayıt Ol',
@@ -655,6 +726,15 @@ const TRANSLATIONS: Record<SupportedLanguage, TranslationDict> = {
     languageManualLabel: 'Tercih Edilen Dil',
     languageChangedToast: 'Uygulama dili güncellendi.',
     languageSettingsOpenedToast: 'Android uygulama dil ayarları açıldı.',
+    updateSectionTitle: 'Uygulama Güncellemeleri (GitHub Releases)',
+    updateSectionDesc:
+      'StudyStream yeni Android APK sürümleri için GitHub Releases kontrol eder ve güncellemeleri doğrudan telefonunuza yükler.',
+    updateAvailableTitle: 'Yeni StudyStream güncellemesi mevcut',
+    updateCheckBtn: 'Güncellemeleri Denetle',
+    updateCheckingBtn: 'Denetleniyor...',
+    updateNowBtn: 'Şimdi Güncelle',
+    updateDownloading: 'APK güncellemesi indiriliyor...',
+    updateUpToDate: 'En güncel sürümü kullanıyorsunuz.',
   },
 };
 

@@ -22,6 +22,7 @@ import { downloadFileSafely } from '../lib/download';
 import { useI18n } from '../lib/i18n';
 import { formatBytes } from '../lib/media-utils';
 import type { LanguagePreference } from '../lib/native-android-locale';
+import { AndroidUpdatesCard } from './AndroidUpdatesCard';
 import { MobileInstallCard } from './MobileInstallCard';
 import type {
   AudioBitrate,
@@ -416,6 +417,9 @@ export function SettingsAccountView({
           )}
         </section>
       </div>
+
+      {/* Android GitHub Releases Auto-Updates */}
+      <AndroidUpdatesCard onNotify={onNotify} />
 
       {/* Mandatory Compliance Guardrail Settings Notice */}
       <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 space-y-4">
