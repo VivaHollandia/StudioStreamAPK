@@ -790,12 +790,12 @@ export default function App() {
         </main>
       </div>
 
-      {/* Modern Floating Mobile Bottom Navigation Bar (replaces upper-left hamburger menu) */}
+      {/* Modern Floating 3D Glassy Blue Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Mobile bottom navigation"
-        className="fixed inset-x-0 bottom-0 z-30 lg:hidden px-3 pb-[max(0.65rem,env(safe-area-inset-bottom))] pt-1 pointer-events-none"
+        className="fixed inset-x-0 bottom-0 z-30 lg:hidden px-3 pb-[max(0.7rem,env(safe-area-inset-bottom))] pt-1 pointer-events-none"
       >
-        <div className="pointer-events-auto max-w-md mx-auto rounded-2xl bg-white/92 dark:bg-slate-900/92 backdrop-blur-xl border border-slate-200/90 dark:border-slate-700/80 shadow-[0_10px_32px_-6px_rgba(15,23,42,0.18)] dark:shadow-[0_12px_36px_-6px_rgba(0,0,0,0.65)] px-1.5 py-1.5 grid grid-cols-5 items-end">
+        <div className="pointer-events-auto max-w-md mx-auto rounded-2xl bg-gradient-to-b from-blue-500/85 via-blue-700/88 to-indigo-900/92 dark:from-blue-800/82 dark:via-blue-950/88 dark:to-slate-950/94 backdrop-blur-2xl border-t border-x border-white/40 dark:border-blue-300/25 border-b border-blue-950/45 shadow-[0_18px_36px_-8px_rgba(15,23,42,0.52),0_8px_20px_-4px_rgba(37,99,235,0.48),inset_0_1.5px_0_rgba(255,255,255,0.45),inset_0_-3px_6px_rgba(15,23,42,0.35)] px-1.5 py-1.5 grid grid-cols-5 items-end">
           {/* 1. Overview */}
           <button
             type="button"
@@ -810,22 +810,22 @@ export default function App() {
               <motion.span
                 layoutId="mobileBottomNavPill"
                 transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                className="absolute inset-x-1.5 inset-y-0.5 rounded-xl bg-blue-600/10 dark:bg-blue-500/20"
+                className="absolute inset-x-1 inset-y-0.5 rounded-xl bg-white/22 border border-white/35 shadow-[inset_0_1px_1px_rgba(255,255,255,0.45),0_4px_12px_rgba(15,23,42,0.22)]"
               />
             )}
             <LayoutDashboard
               className={`relative z-10 w-5 h-5 transition-transform ${
                 activeTab === 'overview' && !mobileMenuOpen
-                  ? 'text-blue-600 dark:text-blue-400 scale-105'
-                  : 'text-slate-500 dark:text-slate-400'
+                  ? 'text-white scale-105 drop-shadow-xs'
+                  : 'text-blue-100/80'
               }`}
               aria-hidden="true"
             />
             <span
               className={`relative z-10 mt-1 text-[10px] font-semibold tracking-tight truncate max-w-full ${
                 activeTab === 'overview' && !mobileMenuOpen
-                  ? 'text-blue-600 dark:text-blue-400'
-                  : 'text-slate-500 dark:text-slate-400'
+                  ? 'text-white'
+                  : 'text-blue-100/80'
               }`}
             >
               {t.navOverview}
@@ -846,29 +846,29 @@ export default function App() {
               <motion.span
                 layoutId="mobileBottomNavPill"
                 transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                className="absolute inset-x-1.5 inset-y-0.5 rounded-xl bg-blue-600/10 dark:bg-blue-500/20"
+                className="absolute inset-x-1 inset-y-0.5 rounded-xl bg-white/22 border border-white/35 shadow-[inset_0_1px_1px_rgba(255,255,255,0.45),0_4px_12px_rgba(15,23,42,0.22)]"
               />
             )}
             <BookOpen
               className={`relative z-10 w-5 h-5 transition-transform ${
                 activeTab === 'courses' && !mobileMenuOpen
-                  ? 'text-blue-600 dark:text-blue-400 scale-105'
-                  : 'text-slate-500 dark:text-slate-400'
+                  ? 'text-white scale-105 drop-shadow-xs'
+                  : 'text-blue-100/80'
               }`}
               aria-hidden="true"
             />
             <span
               className={`relative z-10 mt-1 text-[10px] font-semibold tracking-tight truncate max-w-full ${
                 activeTab === 'courses' && !mobileMenuOpen
-                  ? 'text-blue-600 dark:text-blue-400'
-                  : 'text-slate-500 dark:text-slate-400'
+                  ? 'text-white'
+                  : 'text-blue-100/80'
               }`}
             >
               {t.navCourses}
             </span>
           </button>
 
-          {/* 3. Elevated Center Primary Action: Downloader */}
+          {/* 3. Elevated Center 3D Primary Action: Downloader */}
           <button
             type="button"
             onClick={() => {
@@ -879,10 +879,10 @@ export default function App() {
             className="relative flex flex-col items-center justify-end min-h-[48px] pb-1 px-1 cursor-pointer group"
           >
             <span
-              className={`-mt-6 w-12 h-12 rounded-2xl flex items-center justify-center text-white shadow-lg ring-4 ring-slate-50 dark:ring-slate-950 transition-transform active:scale-95 ${
+              className={`-mt-6 w-12 h-12 rounded-2xl flex items-center justify-center bg-gradient-to-b from-white via-blue-50 to-blue-200 text-blue-700 border border-white/90 transition-transform active:scale-95 ${
                 activeTab === 'download' && !mobileMenuOpen
-                  ? 'bg-gradient-to-br from-blue-600 via-blue-600 to-indigo-600 shadow-blue-600/40 scale-105'
-                  : 'bg-gradient-to-br from-blue-600 to-indigo-600 shadow-blue-600/25 group-hover:scale-105'
+                  ? 'scale-105 ring-4 ring-white/40 shadow-[0_12px_24px_-4px_rgba(15,23,42,0.58),inset_0_2px_2px_rgba(255,255,255,1),inset_0_-3px_6px_rgba(37,99,235,0.28)]'
+                  : 'ring-4 ring-blue-600/35 dark:ring-blue-950/75 shadow-[0_10px_20px_-4px_rgba(15,23,42,0.5),inset_0_2px_2px_rgba(255,255,255,0.95),inset_0_-3px_5px_rgba(37,99,235,0.22)] group-hover:scale-105'
               }`}
             >
               <Download className="w-5 h-5" aria-hidden="true" />
@@ -890,8 +890,8 @@ export default function App() {
             <span
               className={`mt-1 text-[10px] font-semibold tracking-tight truncate max-w-full ${
                 activeTab === 'download' && !mobileMenuOpen
-                  ? 'text-blue-600 dark:text-blue-400'
-                  : 'text-slate-600 dark:text-slate-300'
+                  ? 'text-white'
+                  : 'text-blue-100/90'
               }`}
             >
               {t.phoneDownloadShort}
@@ -912,20 +912,20 @@ export default function App() {
               <motion.span
                 layoutId="mobileBottomNavPill"
                 transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                className="absolute inset-x-1.5 inset-y-0.5 rounded-xl bg-blue-600/10 dark:bg-blue-500/20"
+                className="absolute inset-x-1 inset-y-0.5 rounded-xl bg-white/22 border border-white/35 shadow-[inset_0_1px_1px_rgba(255,255,255,0.45),0_4px_12px_rgba(15,23,42,0.22)]"
               />
             )}
             <span className="relative z-10">
               <ListChecks
                 className={`w-5 h-5 transition-transform ${
                   activeTab === 'queue' && !mobileMenuOpen
-                    ? 'text-blue-600 dark:text-blue-400 scale-105'
-                    : 'text-slate-500 dark:text-slate-400'
+                    ? 'text-white scale-105 drop-shadow-xs'
+                    : 'text-blue-100/80'
                 }`}
                 aria-hidden="true"
               />
               {activeJobsCount > 0 && (
-                <span className="absolute -top-1.5 -end-2.5 min-w-[16px] h-4 px-1 rounded-full bg-blue-600 text-white text-[9px] font-mono font-bold flex items-center justify-center tabular-nums">
+                <span className="absolute -top-1.5 -end-2.5 min-w-[16px] h-4 px-1 rounded-full bg-white text-blue-700 text-[9px] font-mono font-bold flex items-center justify-center tabular-nums shadow-sm">
                   {activeJobsCount}
                 </span>
               )}
@@ -933,8 +933,8 @@ export default function App() {
             <span
               className={`relative z-10 mt-1 text-[10px] font-semibold tracking-tight truncate max-w-full ${
                 activeTab === 'queue' && !mobileMenuOpen
-                  ? 'text-blue-600 dark:text-blue-400'
-                  : 'text-slate-500 dark:text-slate-400'
+                  ? 'text-white'
+                  : 'text-blue-100/80'
               }`}
             >
               {t.navQueue}
@@ -953,20 +953,20 @@ export default function App() {
               <motion.span
                 layoutId="mobileBottomNavPill"
                 transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                className="absolute inset-x-1.5 inset-y-0.5 rounded-xl bg-blue-600/10 dark:bg-blue-500/20"
+                className="absolute inset-x-1 inset-y-0.5 rounded-xl bg-white/22 border border-white/35 shadow-[inset_0_1px_1px_rgba(255,255,255,0.45),0_4px_12px_rgba(15,23,42,0.22)]"
               />
             )}
             {mobileMenuOpen ? (
               <X
-                className="relative z-10 w-5 h-5 text-blue-600 dark:text-blue-400"
+                className="relative z-10 w-5 h-5 text-white drop-shadow-xs"
                 aria-hidden="true"
               />
             ) : (
               <Menu
                 className={`relative z-10 w-5 h-5 ${
                   ['convert', 'docs', 'trim', 'search', 'settings'].includes(activeTab)
-                    ? 'text-blue-600 dark:text-blue-400'
-                    : 'text-slate-500 dark:text-slate-400'
+                    ? 'text-white drop-shadow-xs'
+                    : 'text-blue-100/80'
                 }`}
                 aria-hidden="true"
               />
@@ -974,8 +974,8 @@ export default function App() {
             <span
               className={`relative z-10 mt-1 text-[10px] font-semibold tracking-tight truncate max-w-full ${
                 mobileMenuOpen || ['convert', 'docs', 'trim', 'search', 'settings'].includes(activeTab)
-                  ? 'text-blue-600 dark:text-blue-400'
-                  : 'text-slate-500 dark:text-slate-400'
+                  ? 'text-white'
+                  : 'text-blue-100/80'
               }`}
             >
               {t.navMenu}
