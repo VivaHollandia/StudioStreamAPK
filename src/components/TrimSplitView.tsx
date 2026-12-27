@@ -391,9 +391,9 @@ export function TrimSplitView({
       : undefined;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
+    <div className="space-y-6 min-w-0">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 min-w-0">
+        <div className="min-w-0">
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
             Trim, Split &amp; Lesson Studio
           </h1>
@@ -406,20 +406,20 @@ export function TrimSplitView({
         <div
           role="tablist"
           aria-label="Editing mode"
-          className="inline-flex items-center p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/90 shrink-0"
+          className="flex flex-wrap sm:inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/90 w-full sm:w-auto max-w-full"
         >
           <button
             role="tab"
             type="button"
             aria-selected={activeTab === 'split'}
             onClick={() => setActiveTab('split')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
               activeTab === 'split'
                 ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
                 : 'text-slate-600 dark:text-slate-300'
             }`}
           >
-            <ListOrdered className="w-3.5 h-3.5" aria-hidden="true" />
+            <ListOrdered className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             Chapter Split &amp; Lesson Mode
           </button>
           <button
@@ -430,45 +430,45 @@ export function TrimSplitView({
               setActiveTab('trim');
               setSourceType('local');
             }}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
               activeTab === 'trim'
                 ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
                 : 'text-slate-600 dark:text-slate-300'
             }`}
           >
-            <Scissors className="w-3.5 h-3.5" aria-hidden="true" />
+            <Scissors className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             Trim, GIF &amp; Thumbnail
           </button>
         </div>
       </div>
 
       {/* Source Selector Card: YouTube Course URL vs Local File */}
-      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 space-y-5">
+      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-6 space-y-5">
         {activeTab === 'split' && (
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+            <div className="flex flex-wrap sm:inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 w-full sm:w-auto max-w-full">
               <button
                 type="button"
                 onClick={() => setSourceType('youtube')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                   sourceType === 'youtube'
                     ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-xs'
                     : 'text-slate-600 dark:text-slate-300'
                 }`}
               >
-                <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <Link2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 YouTube Course URL
               </button>
               <button
                 type="button"
                 onClick={() => setSourceType('local')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                   sourceType === 'local'
                     ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-xs'
                     : 'text-slate-600 dark:text-slate-300'
                 }`}
               >
-                <HardDrive className="w-3.5 h-3.5" aria-hidden="true" />
+                <HardDrive className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 Local Media File
               </button>
             </div>
@@ -783,8 +783,8 @@ export function TrimSplitView({
       )}
 
       {activeTab === 'trim' ? (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-8 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 space-y-5">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 min-w-0">
+          <div className="lg:col-span-8 min-w-0 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-6 space-y-5">
             <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
               Trim Segment or Export GIF
             </h2>
@@ -858,7 +858,7 @@ export function TrimSplitView({
               </div>
             )}
 
-            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
               <span className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                 Clip length: {formatDuration(Math.max(0, endSeconds - startSeconds))}
               </span>
@@ -866,7 +866,7 @@ export function TrimSplitView({
                 type="button"
                 disabled={submitting}
                 onClick={() => void handleTrimSubmit()}
-                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
               >
                 <Film className="w-4 h-4" aria-hidden="true" />
                 {trimFormat === 'gif' ? 'Create GIF' : 'Export Trimmed Clip'}
@@ -874,7 +874,7 @@ export function TrimSplitView({
             </div>
           </div>
 
-          <div className="lg:col-span-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 space-y-4">
+          <div className="lg:col-span-4 min-w-0 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-6 space-y-4">
             <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
               Thumbnail Extraction
             </h2>
@@ -906,10 +906,10 @@ export function TrimSplitView({
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 min-w-0">
           {/* Left: Timestamps & Lesson Mode config */}
-          <div className="lg:col-span-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 space-y-4">
-            <div className="flex items-center justify-between gap-2">
+          <div className="lg:col-span-5 min-w-0 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
                 Split Strategy
               </h2>
@@ -1092,10 +1092,10 @@ export function TrimSplitView({
           </div>
 
           {/* Right: Ordered Lesson / Chapter Preview List */}
-          <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 flex flex-col justify-between space-y-5">
-            <div className="space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <div>
+          <div className="lg:col-span-7 min-w-0 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-6 flex flex-col justify-between space-y-5">
+            <div className="space-y-4 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
                   <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
                     Ordered Lessons Preview ({chapters.length})
                   </h2>
@@ -1116,71 +1116,75 @@ export function TrimSplitView({
               </div>
 
               {sourceType === 'youtube' || splitMode === 'chapters' ? (
-                <div className="space-y-2 max-h-[440px] overflow-y-auto pr-1">
+                <div className="space-y-2 max-h-[440px] overflow-y-auto pr-0.5">
                   {chapters.map((ch, idx) => {
                     const clipLen = Math.max(1, ch.endSeconds - ch.startSeconds);
                     return (
                       <div
                         key={ch.id}
-                        className="p-3 rounded-xl border border-slate-200/70 dark:border-slate-800 flex flex-wrap sm:flex-nowrap items-center gap-2.5"
+                        className="p-3 rounded-xl border border-slate-200/70 dark:border-slate-800 flex flex-wrap sm:flex-nowrap items-center gap-2 min-w-0"
                       >
-                        <span className="font-mono text-xs font-semibold text-blue-600 dark:text-blue-400 tabular-nums w-6 shrink-0">
-                          {String(idx + 1).padStart(2, '0')}.
-                        </span>
-                        <input
-                          type="text"
-                          dir="auto"
-                          aria-label={`Lesson ${idx + 1} title`}
-                          value={ch.title}
-                          onChange={(e) =>
-                            setChapters((prev) =>
-                              prev.map((item) =>
-                                item.id === ch.id ? { ...item, title: e.target.value } : item
-                              )
-                            )
-                          }
-                          className="flex-1 min-w-[160px] px-2.5 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
-                        />
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <TimestampInput
-                            valueSeconds={ch.startSeconds}
-                            ariaLabel={`Lesson ${idx + 1} start timestamp`}
-                            onCommit={(secs) =>
-                              setChapters((prev) =>
-                                prev.map((item) =>
-                                  item.id === ch.id ? { ...item, startSeconds: secs } : item
-                                )
-                              )
-                            }
-                            className="w-[72px] px-2 py-1.5 text-xs font-mono tabular-nums text-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
-                          />
-                          <span className="text-xs text-slate-400">–</span>
-                          <TimestampInput
-                            valueSeconds={ch.endSeconds}
-                            ariaLabel={`Lesson ${idx + 1} end timestamp`}
-                            onCommit={(secs) =>
-                              setChapters((prev) =>
-                                prev.map((item) =>
-                                  item.id === ch.id ? { ...item, endSeconds: secs } : item
-                                )
-                              )
-                            }
-                            className="w-[72px] px-2 py-1.5 text-xs font-mono tabular-nums text-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
-                          />
-                          <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums w-11 text-right">
-                            {formatDuration(clipLen)}
+                        <div className="flex items-center gap-2 flex-1 min-w-0 w-full sm:w-auto">
+                          <span className="font-mono text-xs font-semibold text-blue-600 dark:text-blue-400 tabular-nums w-6 shrink-0">
+                            {String(idx + 1).padStart(2, '0')}.
                           </span>
+                          <input
+                            type="text"
+                            dir="auto"
+                            aria-label={`Lesson ${idx + 1} title`}
+                            value={ch.title}
+                            onChange={(e) =>
+                              setChapters((prev) =>
+                                prev.map((item) =>
+                                  item.id === ch.id ? { ...item, title: e.target.value } : item
+                                )
+                              )
+                            }
+                            className="flex-1 min-w-0 w-full px-2.5 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
+                          />
                         </div>
-                        <button
-                          type="button"
-                          aria-label={`Remove chapter ${ch.title}`}
-                          onClick={() =>
-                            setChapters((prev) => prev.filter((item) => item.id !== ch.id))
-                          }
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 cursor-pointer shrink-0"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        <div className="flex items-center justify-between sm:justify-end gap-1.5 w-full sm:w-auto ps-8 sm:ps-0 shrink-0">
+                          <div className="flex items-center gap-1.5">
+                            <TimestampInput
+                              valueSeconds={ch.startSeconds}
+                              ariaLabel={`Lesson ${idx + 1} start timestamp`}
+                              onCommit={(secs) =>
+                                setChapters((prev) =>
+                                  prev.map((item) =>
+                                    item.id === ch.id ? { ...item, startSeconds: secs } : item
+                                  )
+                                )
+                              }
+                              className="w-[68px] px-2 py-1.5 text-xs font-mono tabular-nums text-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
+                            />
+                            <span className="text-xs text-slate-400">–</span>
+                            <TimestampInput
+                              valueSeconds={ch.endSeconds}
+                              ariaLabel={`Lesson ${idx + 1} end timestamp`}
+                              onCommit={(secs) =>
+                                setChapters((prev) =>
+                                  prev.map((item) =>
+                                    item.id === ch.id ? { ...item, endSeconds: secs } : item
+                                  )
+                                )
+                              }
+                              className="w-[68px] px-2 py-1.5 text-xs font-mono tabular-nums text-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
+                            />
+                            <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums w-11 text-right">
+                              {formatDuration(clipLen)}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            aria-label={`Remove chapter ${ch.title}`}
+                            onClick={() =>
+                              setChapters((prev) => prev.filter((item) => item.id !== ch.id))
+                            }
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
                     );
                   })}
@@ -1188,7 +1192,7 @@ export function TrimSplitView({
               ) : (
                 <div className="p-5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/70 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
                   FFmpeg will probe{' '}
-                  <span className="font-mono text-slate-900 dark:text-white">{sourceFilename}</span>{' '}
+                  <span className="font-mono text-slate-900 dark:text-white break-all">{sourceFilename}</span>{' '}
                   and divide it into sequential {formatDuration(fixedSeconds)} lessons automatically.
                 </div>
               )}
@@ -1199,9 +1203,9 @@ export function TrimSplitView({
                 type="button"
                 disabled={submitting}
                 onClick={() => void handleSplitSubmit()}
-                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
               >
-                <Scissors className="w-4 h-4" aria-hidden="true" />
+                <Scissors className="w-4 h-4 shrink-0" aria-hidden="true" />
                 {submitting
                   ? 'Splitting via FFmpeg...'
                   : sourceType === 'youtube'

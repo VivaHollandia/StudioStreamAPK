@@ -531,10 +531,10 @@ export function DocsImagesConverterView({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0">
       {/* Header + Cross-Navigation Tab Switcher */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 min-w-0">
+        <div className="min-w-0">
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
             Documents, Excel, PDF &amp; Images
           </h1>
@@ -546,35 +546,35 @@ export function DocsImagesConverterView({
         <div
           role="tablist"
           aria-label="Converter suite switcher"
-          className="inline-flex items-center p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/90 shrink-0"
+          className="flex flex-wrap sm:inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/90 w-full sm:w-auto max-w-full"
         >
           <button
             role="tab"
             type="button"
             aria-selected={false}
             onClick={onOpenMediaConverter}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 text-xs font-semibold rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap cursor-pointer"
           >
-            <FileAudio className="w-3.5 h-3.5" aria-hidden="true" />
+            <FileAudio className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             Audio &amp; Video
           </button>
           <button
             role="tab"
             type="button"
             aria-selected={true}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 text-xs font-semibold rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm whitespace-nowrap cursor-pointer"
           >
-            <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+            <Layers className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             Docs, Excel &amp; Images
           </button>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 min-w-0">
         {/* Left: Source Upload, Drag-and-Drop & Library Picker */}
-        <div className="lg:col-span-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <div>
+        <div className="lg:col-span-5 min-w-0 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-6 space-y-4">
+          <div className="flex flex-wrap sm:flex-nowrap items-start sm:items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
                 Source Files ({selectedFiles.length} selected)
               </h2>
@@ -725,7 +725,7 @@ export function DocsImagesConverterView({
         </div>
 
         {/* Right: Any-to-Any Format Selector & Options */}
-        <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 space-y-6">
+        <div className="lg:col-span-7 min-w-0 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-6 space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
@@ -781,7 +781,7 @@ export function DocsImagesConverterView({
                 <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                   {section.group}
                 </p>
-                <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
                   {section.items.map((fmt) => {
                     const active = targetFormat === fmt;
                     return (
@@ -1005,7 +1005,7 @@ export function DocsImagesConverterView({
                         <div
                           role="group"
                           aria-label="Compression strength presets"
-                          className="inline-flex items-center p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800/90 self-start sm:self-auto"
+                          className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-slate-800/90 max-w-full"
                         >
                           {[
                             { label: 'Balanced (75%)', q: 75 },

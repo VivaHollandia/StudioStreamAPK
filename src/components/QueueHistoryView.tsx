@@ -304,7 +304,7 @@ export function QueueHistoryView({
         <div
           role="tablist"
           aria-label="Job status filter"
-          className="inline-flex items-center p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/90 shrink-0"
+          className="flex flex-wrap sm:inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/90 w-full sm:w-auto max-w-full"
         >
           {(
             [
@@ -320,7 +320,7 @@ export function QueueHistoryView({
               type="button"
               aria-selected={filter === key}
               onClick={() => setFilter(key)}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`flex-1 sm:flex-initial px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap text-center cursor-pointer ${
                 filter === key
                   ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
                   : 'text-slate-600 dark:text-slate-300'

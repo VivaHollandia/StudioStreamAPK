@@ -257,9 +257,9 @@ export function ConverterView({
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
+    <div className="space-y-6 min-w-0">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 min-w-0">
+        <div className="min-w-0">
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
             Media Converter
           </h1>
@@ -271,7 +271,7 @@ export function ConverterView({
         <div
           role="tablist"
           aria-label="Converter mode"
-          className="inline-flex items-center p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/90 shrink-0"
+          className="flex flex-wrap sm:inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/90 w-full sm:w-auto max-w-full"
         >
           <button
             role="tab"
@@ -281,13 +281,13 @@ export function ConverterView({
               setMode('mp4-to-mp3');
               setTargetFormat('mp3');
             }}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
               mode === 'mp4-to-mp3'
                 ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
                 : 'text-slate-600 dark:text-slate-300'
             }`}
           >
-            <FileAudio className="w-3.5 h-3.5" aria-hidden="true" />
+            <FileAudio className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             MP4 to MP3
           </button>
           <button
@@ -295,13 +295,13 @@ export function ConverterView({
             type="button"
             aria-selected={mode === 'universal'}
             onClick={() => setMode('universal')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
               mode === 'universal'
                 ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
                 : 'text-slate-600 dark:text-slate-300'
             }`}
           >
-            <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+            <Layers className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             Universal &amp; Batch
           </button>
           {onOpenDocsConverter && (
@@ -310,20 +310,20 @@ export function ConverterView({
               type="button"
               aria-selected={false}
               onClick={onOpenDocsConverter}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg text-blue-600 dark:text-blue-400 hover:bg-white/70 dark:hover:bg-slate-950/60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 text-xs font-semibold rounded-lg text-blue-600 dark:text-blue-400 hover:bg-white/70 dark:hover:bg-slate-950/60 transition-colors whitespace-nowrap cursor-pointer"
             >
-              <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+              <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               Excel, Word, PDF &amp; Images
             </button>
           )}
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 min-w-0">
         {/* Left: File picker + upload */}
-        <div className="lg:col-span-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <div>
+        <div className="lg:col-span-5 min-w-0 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-6 space-y-4">
+          <div className="flex flex-wrap sm:flex-nowrap items-start sm:items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
                 Source Media ({selectedFiles.length} selected)
               </h2>
@@ -398,7 +398,7 @@ export function ConverterView({
         </div>
 
         {/* Right: Encoding & ID3 Settings */}
-        <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 space-y-6">
+        <div className="lg:col-span-7 min-w-0 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-6 space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {mode === 'universal' && (
               <div>
@@ -543,7 +543,7 @@ export function ConverterView({
 
           {/* ID3 Metadata Tags */}
           <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
                 Optional ID3 / Container Metadata Tags
               </h3>
@@ -602,7 +602,7 @@ export function ConverterView({
               type="button"
               disabled={submitting}
               onClick={handleConvert}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
             >
               {submitting
                 ? 'Starting FFmpeg...'
@@ -615,7 +615,7 @@ export function ConverterView({
       </div>
 
       {/* Live Video & Audio Downloads / Conversions List */}
-      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 space-y-4">
+      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-6 space-y-4">
         <div className="flex items-center justify-between gap-4">
           <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
             Converted &amp; Downloaded Videos / Audio ({recentMediaJobs.length})

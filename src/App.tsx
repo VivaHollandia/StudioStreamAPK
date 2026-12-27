@@ -429,7 +429,7 @@ export default function App() {
   const currentNav = NAV_ITEMS.find((n) => n.id === activeTab) || NAV_ITEMS[0];
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex">
+    <div className="min-h-screen w-full overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 lg:start-0 bg-white dark:bg-slate-900 border-e border-slate-200/80 dark:border-slate-800">
         <div className="h-16 px-6 flex items-center justify-between border-b border-slate-100 dark:border-slate-800">
@@ -596,7 +596,7 @@ export default function App() {
         </header>
 
         {/* Active Tab Viewport */}
-        <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-8 pt-6 sm:pt-8 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-8">
+        <main className="flex-1 min-w-0 max-w-6xl w-full mx-auto px-4 sm:px-8 pt-6 sm:pt-8 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-8">
           {availableUpdate?.updateAvailable && !updateBannerDismissed && (
             <div className="mb-5 rounded-2xl bg-blue-50/90 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800/80 p-4 space-y-2.5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
