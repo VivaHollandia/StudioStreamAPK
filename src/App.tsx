@@ -985,7 +985,7 @@ export default function App() {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.16 }}
-              className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs"
+              className="fixed inset-0 bg-slate-950/40 backdrop-blur-sm"
               onClick={() => setMobileMenuOpen(false)}
             />
             <motion.div
@@ -996,18 +996,18 @@ export default function App() {
               animate={{ y: 0 }}
               exit={{ y: '100%' }}
               transition={{ type: 'spring', stiffness: 360, damping: 34 }}
-              className="relative z-10 w-full max-w-lg mx-auto rounded-t-3xl bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 px-5 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl space-y-5"
+              className="relative z-10 w-full max-w-lg mx-auto rounded-t-3xl bg-gradient-to-b from-blue-600/80 via-blue-700/82 to-indigo-900/88 dark:from-blue-900/78 dark:via-blue-950/84 dark:to-slate-950/90 backdrop-blur-2xl border-t border-white/30 dark:border-blue-300/20 px-5 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-[0_-16px_48px_rgba(30,64,175,0.42)] space-y-5"
             >
-              <div className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto" />
+              <div className="w-10 h-1.5 rounded-full bg-white/40 mx-auto" />
 
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
                   <img
                     src="/apple-touch-icon.png"
                     alt="StudyStream logo"
-                    className="w-7 h-7 rounded-lg shadow-xs"
+                    className="w-7 h-7 rounded-lg ring-1 ring-white/30 shadow-sm"
                   />
-                  <span className="font-display text-base font-bold text-slate-900 dark:text-white">
+                  <span className="font-display text-base font-bold text-white tracking-tight">
                     StudyStream
                   </span>
                 </div>
@@ -1015,7 +1015,7 @@ export default function App() {
                   type="button"
                   aria-label="Close navigation menu"
                   onClick={() => setMobileMenuOpen(false)}
-                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white transition-colors cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -1033,17 +1033,17 @@ export default function App() {
                         setActiveTab(item.id);
                         setMobileMenuOpen(false);
                       }}
-                      className={`flex flex-col items-center justify-center gap-2 p-3 min-h-[76px] rounded-2xl border text-center transition-all active:scale-[0.97] cursor-pointer ${
+                      className={`flex flex-col items-center justify-center gap-2 p-3 min-h-[76px] rounded-2xl border text-center transition-all active:scale-[0.97] backdrop-blur-md cursor-pointer ${
                         active
-                          ? 'bg-blue-600 border-blue-600 text-white shadow-md shadow-blue-600/20'
-                          : 'bg-slate-50/90 dark:bg-slate-950/70 border-slate-200/80 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-blue-300 dark:hover:border-blue-700'
+                          ? 'bg-white/95 border-white text-blue-700 shadow-lg shadow-blue-950/30'
+                          : 'bg-white/12 hover:bg-white/22 border-white/20 text-white'
                       }`}
                     >
                       <span
                         className={`w-9 h-9 rounded-xl flex items-center justify-center ${
                           active
-                            ? 'bg-white/20 text-white'
-                            : 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-2xs'
+                            ? 'bg-blue-600/12 text-blue-600'
+                            : 'bg-white/18 text-white'
                         }`}
                       >
                         <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -1056,16 +1056,16 @@ export default function App() {
                 })}
               </nav>
 
-              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div className="pt-3 border-t border-white/20 flex items-center justify-between gap-3">
                 {storage ? (
-                  <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                  <div className="text-xs text-blue-100 tabular-nums">
                     <span>{t.localStorage}:</span>{' '}
-                    <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                    <span className="font-mono font-semibold text-white">
                       {formatBytes(storage.totalBytes)}
                     </span>
                   </div>
                 ) : (
-                  <span className="text-xs text-slate-500 dark:text-slate-400">StudyStream</span>
+                  <span className="text-xs text-blue-100">StudyStream</span>
                 )}
                 <button
                   type="button"
@@ -1074,7 +1074,7 @@ export default function App() {
                       theme: settings.theme === 'dark' ? 'light' : 'dark',
                     })
                   }
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white transition-colors cursor-pointer"
                 >
                   {settings.theme === 'dark' ? (
                     <>
