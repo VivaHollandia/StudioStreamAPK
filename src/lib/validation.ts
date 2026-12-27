@@ -699,14 +699,14 @@ export const createCourseSchema = z.object({
   title: z.string().trim().min(2, 'Course title must be at least 2 characters').max(140),
   instructor: z.string().trim().max(120).default('Self-Paced Study'),
   description: z.string().trim().max(1000).default(''),
-  tags: z.array(z.string().trim().max(32)).max(10).default([]),
+  tags: z.array(z.string().trim().max(160)).max(20).default([]),
   thumbnailUrl: z.string().trim().max(300).optional(),
 });
 
 export const updateLessonSchema = z.object({
   title: z.string().trim().min(1).max(160).optional(),
   notes: z.string().max(25000).optional(),
-  tags: z.array(z.string().trim().max(32)).max(12).optional(),
+  tags: z.array(z.string().trim().max(160)).max(20).optional(),
   completed: z.boolean().optional(),
   progressSeconds: z.number().min(0).max(86400).optional(),
   moduleId: z.string().trim().max(80).optional(),

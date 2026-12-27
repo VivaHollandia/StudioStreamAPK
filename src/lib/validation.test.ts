@@ -16,10 +16,12 @@ import {
   resolveJobOutputDisplayNames,
 } from './media-utils';
 import {
+  createCourseSchema,
   detectMediaPlatform,
   isBlockedMediaHost,
   sanitizeDownloadFilename,
   sanitizeFilename,
+  updateLessonSchema,
   validateMediaUrl,
   validateYouTubeUrl,
   youtubeCourseSplitSchema,
@@ -591,4 +593,25 @@ test('validateMediaUrl accepts major social platforms and blocks SSRF, IP litera
   assert.equal(isBlockedMediaHost('metadata.google.internal'), true);
   assert.equal(isBlockedMediaHost('tiktok.com'), false);
 });
+
+test('updateLessonSchema and createCourseSchema accept long playlist folder tags (>32 chars) when saving notes', () => {
+  const longFolderTag = 'Python Full Course for Beginners - Complete Tutorial Series';
+  assert.ok(longFolderTag.length > 32);
+
+  const lessonRes = updateLessonSchema.safeParse({
+    notes: 'Remember to review decorators and generators before the exam.',
+    tags: ['Part 1', longFolderTag],
+  });
+  assert.equal(lessonRes.success, true);
+
+  const courseRes = createCourseSchema.safeParse({
+    title: 'Python Course',
+    tags: ['Playlist', longFolderTag],
+  });
+  assert.equal(courseRes.success, true);
+
+  const tooLongTag = 'a'.repeat(161);
+  assert.equal(updateLessonSchema.safeParse({ tags: [tooLongTag] }).success, false);
+});
+
 

@@ -838,7 +838,7 @@ class MediaJobQueue {
               thumbnailUrl: item.thumbnail,
               sourceUrl: item.url,
               notes: `Playlist item ${item.index} of ${playlist.items.length} (${folderName}/).`,
-              tags: [`Part ${item.index}`, folderName],
+              tags: [`Part ${item.index}`, folderName.slice(0, 120)],
               completed: false,
               progressSeconds: 0,
               transcript: [

@@ -38,6 +38,7 @@ export interface TranslationDict {
   // Shell & Common
   localStorage: string;
   localWorkspace: string;
+  signInSignUp: string;
   lightMode: string;
   darkMode: string;
   keyboardShortcuts: string;
@@ -119,6 +120,7 @@ const TRANSLATIONS: Record<SupportedLanguage, TranslationDict> = {
     navSettings: 'Settings',
     localStorage: 'Local Storage',
     localWorkspace: 'Local Workspace',
+    signInSignUp: 'Sign In / Sign Up',
     lightMode: 'Light',
     darkMode: 'Dark',
     keyboardShortcuts: 'Keyboard Shortcuts',
@@ -198,6 +200,7 @@ const TRANSLATIONS: Record<SupportedLanguage, TranslationDict> = {
     navSettings: 'الإعدادات',
     localStorage: 'التخزين المحلي',
     localWorkspace: 'مساحة العمل المحلية',
+    signInSignUp: 'تسجيل الدخول / إنشاء حساب',
     lightMode: 'فاتح',
     darkMode: 'داكن',
     keyboardShortcuts: 'اختصارات لوحة المفاتيح',
@@ -275,6 +278,7 @@ const TRANSLATIONS: Record<SupportedLanguage, TranslationDict> = {
     navSettings: 'Instellingen',
     localStorage: 'Lokale opslag',
     localWorkspace: 'Lokale werkruimte',
+    signInSignUp: 'Inloggen / Aanmelden',
     lightMode: 'Licht',
     darkMode: 'Donker',
     keyboardShortcuts: 'Sneltoetsen',
@@ -352,6 +356,7 @@ const TRANSLATIONS: Record<SupportedLanguage, TranslationDict> = {
     navSettings: 'Paramètres',
     localStorage: 'Stockage local',
     localWorkspace: 'Espace local',
+    signInSignUp: 'Connexion / Inscription',
     lightMode: 'Clair',
     darkMode: 'Sombre',
     keyboardShortcuts: 'Raccourcis clavier',
@@ -429,6 +434,7 @@ const TRANSLATIONS: Record<SupportedLanguage, TranslationDict> = {
     navSettings: 'Einstellungen',
     localStorage: 'Lokaler Speicher',
     localWorkspace: 'Lokaler Arbeitsbereich',
+    signInSignUp: 'Anmelden / Registrieren',
     lightMode: 'Hell',
     darkMode: 'Dunkel',
     keyboardShortcuts: 'Tastenkürzel',
@@ -506,6 +512,7 @@ const TRANSLATIONS: Record<SupportedLanguage, TranslationDict> = {
     navSettings: 'Ajustes',
     localStorage: 'Almacenamiento local',
     localWorkspace: 'Espacio local',
+    signInSignUp: 'Iniciar sesión / Registro',
     lightMode: 'Claro',
     darkMode: 'Oscuro',
     keyboardShortcuts: 'Atajos de teclado',
@@ -583,6 +590,7 @@ const TRANSLATIONS: Record<SupportedLanguage, TranslationDict> = {
     navSettings: 'Ayarlar',
     localStorage: 'Yerel Depolama',
     localWorkspace: 'Yerel Çalışma Alanı',
+    signInSignUp: 'Giriş / Kayıt Ol',
     lightMode: 'Açık',
     darkMode: 'Koyu',
     keyboardShortcuts: 'Klavye Kısayolları',

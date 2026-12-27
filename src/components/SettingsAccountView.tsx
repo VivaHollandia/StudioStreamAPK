@@ -40,6 +40,7 @@ interface SettingsAccountViewProps {
   storage: StorageStats | null;
   files: MediaFileItem[];
   user: AuthUser | null;
+  focusAccountToken?: number;
   onUpdateSettings: (patch: Partial<UserSettings>) => Promise<void>;
   onAuthChange: (user: AuthUser | null, newSettings?: UserSettings) => void;
   onRefreshStorage: () => Promise<void>;
@@ -51,6 +52,7 @@ export function SettingsAccountView({
   storage,
   files,
   user,
+  focusAccountToken,
   onUpdateSettings,
   onAuthChange,
   onRefreshStorage,
@@ -91,6 +93,7 @@ export function SettingsAccountView({
       : undefined;
   const isDesktopApp = Boolean(desktopBridge?.isDesktop);
   const cookiesFileRef = useRef<HTMLInputElement | null>(null);
+  const accountSectionRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     api
@@ -98,6 +101,17 @@ export function SettingsAccountView({
       .then(setCookiesStatus)
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!focusAccountToken) return;
+    accountSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const timer = window.setTimeout(() => {
+      const target =
+        document.getElementById('auth-name') || document.getElementById('auth-email');
+      target?.focus();
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [focusAccountToken]);
 
   async function handleSaveCookiesText(raw: string) {
     setCookiesBusy(true);
@@ -201,77 +215,207 @@ export function SettingsAccountView({
         </p>
       </div>
 
-      {/* App Language (Auto Phone System Language + Android Per-App Language Settings) */}
-      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <Languages
-              className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5"
-              aria-hidden="true"
-            />
-            <div className="space-y-1">
-              <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-                {t.languageSectionTitle}
-              </h2>
-              <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
-                {t.languageSectionDesc}
-              </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                <span className="font-semibold text-slate-700 dark:text-slate-200">
-                  {t.languageCurrentLabel}:
-                </span>{' '}
-                {activeLangMeta.nativeName} ({activeLangMeta.englishName}) · {languageSourceLabel}
-                {detectedSystemTag ? ` (${detectedSystemTag})` : ''}
-              </p>
+      {/* Top Row: App Language + Student Account (Sign In / Create Account) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* App Language (Auto Phone System Language + Android Per-App Language Settings) */}
+        <section className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <Languages
+                className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <div className="space-y-1">
+                <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+                  {t.languageSectionTitle}
+                </h2>
+                <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
+                  {t.languageSectionDesc}
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">
+                    {t.languageCurrentLabel}:
+                  </span>{' '}
+                  {activeLangMeta.nativeName} ({activeLangMeta.englishName}) · {languageSourceLabel}
+                  {detectedSystemTag ? ` (${detectedSystemTag})` : ''}
+                </p>
+              </div>
             </div>
+
+            {nativeLocaleAvailable && (
+              <button
+                type="button"
+                onClick={() => {
+                  void openPhoneLanguageSettings().then((opened) => {
+                    if (opened) {
+                      onNotify(t.languageSettingsOpenedToast);
+                    }
+                  });
+                }}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                {t.languageOpenPhoneSettings}
+              </button>
+            )}
           </div>
 
-          {nativeLocaleAvailable && (
-            <button
-              type="button"
-              onClick={() => {
-                void openPhoneLanguageSettings().then((opened) => {
-                  if (opened) {
-                    onNotify(t.languageSettingsOpenedToast);
-                  }
-                });
-              }}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-1">
+            <label
+              htmlFor="app-language-select"
+              className="text-xs font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap"
             >
-              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-              {t.languageOpenPhoneSettings}
-            </button>
-          )}
-        </div>
+              {t.languageManualLabel}
+            </label>
+            <select
+              id="app-language-select"
+              value={languageSource === 'app_settings' ? language : preference}
+              onChange={(e) => {
+                setPreference(e.target.value as LanguagePreference);
+                onNotify(t.languageChangedToast);
+              }}
+              className="w-full sm:w-72 px-3.5 py-2 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-60"
+            >
+              <option value="auto">{t.languageFollowSystem}</option>
+              {languages.map((lang) => (
+                <option key={lang.code} value={lang.code}>
+                  {lang.nativeName} ({lang.englishName})
+                </option>
+              ))}
+            </select>
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              {t.languagePhoneSettingsHint}
+            </span>
+          </div>
+        </section>
 
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-1">
-          <label
-            htmlFor="app-language-select"
-            className="text-xs font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap"
-          >
-            {t.languageManualLabel}
-          </label>
-          <select
-            id="app-language-select"
-            value={languageSource === 'app_settings' ? language : preference}
-            onChange={(e) => {
-              setPreference(e.target.value as LanguagePreference);
-              onNotify(t.languageChangedToast);
-            }}
-            className="w-full sm:w-72 px-3.5 py-2 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-60"
-          >
-            <option value="auto">{t.languageFollowSystem}</option>
-            {languages.map((lang) => (
-              <option key={lang.code} value={lang.code}>
-                {lang.nativeName} ({lang.englishName})
-              </option>
-            ))}
-          </select>
-          <span className="text-xs text-slate-500 dark:text-slate-400">
-            {t.languagePhoneSettingsHint}
-          </span>
-        </div>
-      </section>
+        {/* Optional Student Account (Sign Up / Sign In) */}
+        <section
+          id="student-account-section"
+          ref={accountSectionRef}
+          className="lg:col-span-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 space-y-4"
+        >
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <User className="w-4 h-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+              <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+                Student Account
+              </h2>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Optional — create an account or sign in to save your study preferences.
+            </p>
+          </div>
+
+          {user ? (
+            <div className="space-y-4">
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/70 dark:border-slate-800">
+                <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                  {user.displayName}
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">{user.email}</p>
+                <p className="mt-2 text-xs text-emerald-700 dark:text-emerald-400">
+                  Signed in · Preferences saved to your profile
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                Sign Out
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={handleAuthSubmit} className="space-y-3">
+              <div className="flex items-center gap-4 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setAuthMode('register')}
+                  className={`cursor-pointer ${
+                    authMode === 'register'
+                      ? 'text-blue-600 dark:text-blue-400 underline'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  Create Account
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAuthMode('login')}
+                  className={`cursor-pointer ${
+                    authMode === 'login'
+                      ? 'text-blue-600 dark:text-blue-400 underline'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  Sign In
+                </button>
+              </div>
+
+              {authMode === 'register' && (
+                <div>
+                  <label htmlFor="auth-name" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                    Display Name
+                  </label>
+                  <input
+                    id="auth-name"
+                    type="text"
+                    required
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder="Alex Rivera"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="auth-email" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  Email
+                </label>
+                <input
+                  id="auth-email"
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="learner@university.edu"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="auth-pass" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  Password (min 8 chars)
+                </label>
+                <input
+                  id="auth-pass"
+                  type="password"
+                  required
+                  minLength={8}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={authBusy}
+                className="w-full py-2 text-sm font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+              >
+                {authBusy
+                  ? 'Please wait...'
+                  : authMode === 'register'
+                    ? 'Create Local Account'
+                    : 'Sign In'}
+              </button>
+            </form>
+          )}
+        </section>
+      </div>
 
       {/* Mandatory Compliance Guardrail Settings Notice */}
       <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 space-y-4">
@@ -593,9 +737,8 @@ export function SettingsAccountView({
       {/* Mobile App Installers (Android .apk & iOS .ipa) */}
       <MobileInstallCard isDesktopApp={isDesktopApp} onNotify={onNotify} />
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Appearance & Default Media Preferences */}
-        <section className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 space-y-5">
+      {/* Appearance & Default Media Preferences */}
+      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 space-y-5">
           <div className="flex items-center justify-between gap-4">
             <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
               Preferences &amp; Theme
@@ -721,126 +864,7 @@ export function SettingsAccountView({
               <span>Automatically extract JPEG cover thumbnails on video downloads</span>
             </label>
           </div>
-        </section>
-
-        {/* Optional User Account System */}
-        <section className="lg:col-span-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 space-y-4">
-          <div className="flex items-center gap-2">
-            <User className="w-4 h-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-            <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-              Optional Study Account
-            </h2>
-          </div>
-
-          {user ? (
-            <div className="space-y-4">
-              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/70 dark:border-slate-800">
-                <p className="text-sm font-semibold text-slate-900 dark:text-white">
-                  {user.displayName}
-                </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400">{user.email}</p>
-                <p className="mt-2 text-xs text-emerald-700 dark:text-emerald-400">
-                  Signed in · Preferences saved to your profile
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-                Sign Out
-              </button>
-            </div>
-          ) : (
-            <form onSubmit={handleAuthSubmit} className="space-y-3">
-              <div className="flex items-center gap-4 text-xs font-semibold">
-                <button
-                  type="button"
-                  onClick={() => setAuthMode('register')}
-                  className={`cursor-pointer ${
-                    authMode === 'register'
-                      ? 'text-blue-600 dark:text-blue-400 underline'
-                      : 'text-slate-500'
-                  }`}
-                >
-                  Create Account
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAuthMode('login')}
-                  className={`cursor-pointer ${
-                    authMode === 'login'
-                      ? 'text-blue-600 dark:text-blue-400 underline'
-                      : 'text-slate-500'
-                  }`}
-                >
-                  Sign In
-                </button>
-              </div>
-
-              {authMode === 'register' && (
-                <div>
-                  <label htmlFor="auth-name" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                    Display Name
-                  </label>
-                  <input
-                    id="auth-name"
-                    type="text"
-                    required
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="Alex Rivera"
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-                  />
-                </div>
-              )}
-
-              <div>
-                <label htmlFor="auth-email" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                  Email
-                </label>
-                <input
-                  id="auth-email"
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="learner@university.edu"
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="auth-pass" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                  Password (min 8 chars)
-                </label>
-                <input
-                  id="auth-pass"
-                  type="password"
-                  required
-                  minLength={8}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={authBusy}
-                className="w-full py-2 text-sm font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
-              >
-                {authBusy
-                  ? 'Please wait...'
-                  : authMode === 'register'
-                    ? 'Create Local Account'
-                    : 'Sign In'}
-              </button>
-            </form>
-          )}
-        </section>
-      </div>
+      </section>
 
       {/* Storage Usage Display & File Management */}
       <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 space-y-5">

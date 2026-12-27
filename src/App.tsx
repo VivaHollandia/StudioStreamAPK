@@ -13,6 +13,7 @@ import {
   Search,
   Settings,
   Sun,
+  User,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
@@ -93,6 +94,7 @@ export default function App() {
 
   const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [focusAccountToken, setFocusAccountToken] = useState(0);
   const [courses, setCourses] = useState<Course[]>([]);
   const [jobs, setJobs] = useState<MediaJob[]>([]);
   const [files, setFiles] = useState<MediaFileItem[]>([]);
@@ -502,10 +504,16 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setActiveTab('settings')}
-              className="hidden sm:inline-block text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => {
+                setActiveTab('settings');
+                setFocusAccountToken((n) => n + 1);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {user ? user.displayName : t.localWorkspace}
+              <User className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+              <span className="hidden sm:inline">
+                {user ? user.displayName : t.signInSignUp}
+              </span>
             </button>
           </div>
           </div>
@@ -637,6 +645,7 @@ export default function App() {
                   storage={storage}
                   files={files}
                   user={user}
+                  focusAccountToken={focusAccountToken}
                   onUpdateSettings={handleUpdateSettings}
                   onAuthChange={(nextUser, nextSettings) => {
                     setUser(nextUser);

@@ -142944,13 +142944,13 @@ var createCourseSchema = external_exports.object({
   title: external_exports.string().trim().min(2, "Course title must be at least 2 characters").max(140),
   instructor: external_exports.string().trim().max(120).default("Self-Paced Study"),
   description: external_exports.string().trim().max(1e3).default(""),
-  tags: external_exports.array(external_exports.string().trim().max(32)).max(10).default([]),
+  tags: external_exports.array(external_exports.string().trim().max(160)).max(20).default([]),
   thumbnailUrl: external_exports.string().trim().max(300).optional()
 });
 var updateLessonSchema = external_exports.object({
   title: external_exports.string().trim().min(1).max(160).optional(),
   notes: external_exports.string().max(25e3).optional(),
-  tags: external_exports.array(external_exports.string().trim().max(32)).max(12).optional(),
+  tags: external_exports.array(external_exports.string().trim().max(160)).max(20).optional(),
   completed: external_exports.boolean().optional(),
   progressSeconds: external_exports.number().min(0).max(86400).optional(),
   moduleId: external_exports.string().trim().max(80).optional(),
@@ -150360,7 +150360,7 @@ Original lecture jump link: ${jumpUrl}`,
               thumbnailUrl: item.thumbnail,
               sourceUrl: item.url,
               notes: `Playlist item ${item.index} of ${playlist.items.length} (${folderName}/).`,
-              tags: [`Part ${item.index}`, folderName],
+              tags: [`Part ${item.index}`, folderName.slice(0, 120)],
               completed: false,
               progressSeconds: 0,
               transcript: [
