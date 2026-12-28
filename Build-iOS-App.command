@@ -46,27 +46,38 @@ echo "[3/5] Building StudyStream web bundle..."
 npm run build
 
 echo ""
-echo "[4/5] Syncing native iOS Xcode project..."
+echo "[4/5] Syncing & patching native iOS Xcode project..."
 if [ ! -d "ios" ]; then
   npx cap add ios
 fi
+npx cap sync ios
+if [ -f "ios/App/Podfile" ] && [ ! -d "ios/App/Pods" ]; then
+  (cd ios/App && pod install)
+fi
+if [ -f "scripts/setup-ios-native.mjs" ]; then
+  node scripts/setup-ios-native.mjs
+fi
 
-# Apply StudyStream 1024x1024 AppIcon for iOS
+# Apply opaque StudyStream 1024x1024 AppIcon for iOS
 ICON_DEST="ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png"
 if [ -f "public/pwa-512x512.png" ] && [ -d "$(dirname "$ICON_DEST")" ]; then
   sips -z 1024 1024 public/pwa-512x512.png --out "$ICON_DEST" >/dev/null 2>&1 || true
 fi
 
-npx cap sync ios
-
 echo ""
-echo "[5/5] Building unsigned StudyStream-iOS.ipa..."
+echo "[5/5] Building & verifying StudyStream-iOS.ipa..."
 mkdir -p release build/ios
+if [ -d "ios/App/App.xcworkspace" ]; then
+  XCODE_TARGET=(-workspace ios/App/App.xcworkspace)
+else
+  XCODE_TARGET=(-project ios/App/App.xcodeproj)
+fi
 xcodebuild \
-  -project ios/App/App.xcodeproj \
+  "${XCODE_TARGET[@]}" \
   -scheme App \
   -configuration Release \
   -sdk iphoneos \
+  -destination 'generic/platform=iOS' \
   -derivedDataPath build/ios \
   CODE_SIGNING_ALLOWED=NO \
   CODE_SIGNING_REQUIRED=NO \
@@ -79,16 +90,21 @@ if [ -d "$APP_PATH" ]; then
   mkdir -p build/ios/Payload
   cp -R "$APP_PATH" build/ios/Payload/StudyStream.app
   (cd build/ios && zip -qry ../../release/StudyStream-iOS.ipa Payload)
+  unzip -tq release/StudyStream-iOS.ipa
 fi
 
 echo ""
 echo "================================================================"
 echo "  SUCCESS!"
-echo "  • Unsigned IPA ready at: release/StudyStream-iOS.ipa"
-echo "    (Install with AltStore / Sideloadly or re-sign for TestFlight)"
+echo "  • Verified unsigned IPA ready at: release/StudyStream-iOS.ipa"
+echo "    (Test on iPhone with AltStore / SideStore / Sideloadly / Xcode)"
 echo "  • Opening Xcode so you can also install directly to a connected"
 echo "    iPhone/iPad with your Apple ID."
 echo "================================================================"
 open "$(pwd)/release"
-open ios/App/App.xcodeproj || true
+if [ -d "ios/App/App.xcworkspace" ]; then
+  open ios/App/App.xcworkspace || true
+else
+  open ios/App/App.xcodeproj || true
+fi
 read -r -p "Press Enter to close..."

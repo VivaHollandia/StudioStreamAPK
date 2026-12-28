@@ -149686,7 +149686,9 @@ function buildCapacitorConfig(options) {
       adjustMarginsForEdgeToEdge: "force"
     },
     ios: {
-      contentInset: "automatic"
+      contentInset: "never",
+      scrollEnabled: true,
+      preferredContentMode: "mobile"
     }
   };
   if (normalizedUrl) {

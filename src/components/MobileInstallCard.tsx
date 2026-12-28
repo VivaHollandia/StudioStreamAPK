@@ -290,16 +290,15 @@ export function MobileInstallCard({ isDesktopApp, onNotify }: MobileInstallCardP
         </div>
         <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 space-y-1.5">
           <p className="font-semibold text-slate-900 dark:text-white">
-            Option 2: Cloud Auto-Build Both (.apk + .ipa via GitHub)
+            Option 2: Cloud Build, Test &amp; Release (.apk &amp; .ipa via GitHub)
           </p>
           <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
             Push this project to GitHub and open the <strong className="font-semibold">Actions</strong>{' '}
             tab →{' '}
-            <strong className="font-semibold">Build StudyStream Mobile Apps (.apk &amp; .ipa)</strong>{' '}
-            → <strong className="font-semibold">Run workflow</strong>. GitHub builds both{' '}
-            <code className="font-mono">StudyStream-Android.apk</code> and unsigned{' '}
-            <code className="font-mono">StudyStream-iOS.ipa</code> artifacts with zero local SDK
-            setup.
+            <strong className="font-semibold">Build, Test &amp; Release StudyStream iOS IPA</strong>{' '}
+            (defaults to artifact-only so you can test <code className="font-mono">StudyStream-iOS.ipa</code>{' '}
+            on iPhone via AltStore / SideStore / Sideloadly before publishing) or{' '}
+            <strong className="font-semibold">Build &amp; Release StudyStream Android APK</strong>.
           </p>
         </div>
       </div>

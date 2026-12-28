@@ -11,7 +11,9 @@ export interface CapacitorConfigObject {
     adjustMarginsForEdgeToEdge: 'auto' | 'force' | 'disable';
   };
   ios: {
-    contentInset: 'automatic';
+    contentInset: 'automatic' | 'never';
+    scrollEnabled?: boolean;
+    preferredContentMode?: 'recommended' | 'mobile' | 'desktop';
   };
 }
 
@@ -88,7 +90,9 @@ export function buildCapacitorConfig(options?: {
       adjustMarginsForEdgeToEdge: 'force',
     },
     ios: {
-      contentInset: 'automatic',
+      contentInset: 'never',
+      scrollEnabled: true,
+      preferredContentMode: 'mobile',
     },
   };
 

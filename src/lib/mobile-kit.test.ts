@@ -54,6 +54,9 @@ test('buildCapacitorConfig sets server URL safely and only enables cleartext for
   assert.equal(standalone.server, undefined);
   assert.equal(standalone.android.allowMixedContent, false);
   assert.equal(standalone.android.adjustMarginsForEdgeToEdge, 'force');
+  assert.equal(standalone.ios.contentInset, 'never');
+  assert.equal(standalone.ios.scrollEnabled, true);
+  assert.equal(standalone.ios.preferredContentMode, 'mobile');
 
   const httpsCfg = buildCapacitorConfig({ serverUrl: 'https://studystream.example.com/' });
   assert.deepEqual(httpsCfg.server, {
@@ -483,6 +486,106 @@ test('native-android-updater validates GitHub repos/APK URLs, compares versions,
     } else {
       g.window = prevWindow;
     }
+  }
+});
+
+test('setup-ios-native.mjs idempotently configures Info.plist, 7 languages, Files sharing, audio mode, and Xcode project versions', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { applyIosNativePatch, SUPPORTED_IOS_LOCALES } = await import('../../scripts/setup-ios-native.mjs');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ss-ios-patch-'));
+  try {
+    const iosDir = path.join(tmpDir, 'ios');
+    const appDir = path.join(iosDir, 'App', 'App');
+    const xcodeProjDir = path.join(iosDir, 'App', 'App.xcodeproj');
+    fs.mkdirSync(appDir, { recursive: true });
+    fs.mkdirSync(xcodeProjDir, { recursive: true });
+
+    fs.writeFileSync(
+      path.join(appDir, 'Info.plist'),
+      `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+\t<key>CFBundleDisplayName</key>
+\t<string>App</string>
+\t<key>CFBundleIdentifier</key>
+\t<string>com.studystream.app</string>
+\t<key>CFBundleShortVersionString</key>
+\t<string>1.0</string>
+\t<key>CFBundleVersion</key>
+\t<string>1</string>
+</dict>
+</plist>
+`,
+      'utf8'
+    );
+
+    fs.writeFileSync(
+      path.join(xcodeProjDir, 'project.pbxproj'),
+      `buildSettings = {\n\t\t\t\tCURRENT_PROJECT_VERSION = 1;\n\t\t\t\tMARKETING_VERSION = 1.0;\n\t\t\t};\n`,
+      'utf8'
+    );
+
+    const first = applyIosNativePatch({
+      rootDir: process.cwd(),
+      iosDir,
+      versionName: '1.1.4',
+      buildNumber: 10104,
+      allowHttp: false,
+    });
+    assert.equal(first.versionName, '1.1.4');
+    assert.equal(first.buildNumber, '10104');
+    assert.equal(first.allowHttp, false);
+    assert.deepEqual(first.locales, SUPPORTED_IOS_LOCALES);
+
+    // Run a second time to verify strict idempotency
+    applyIosNativePatch({
+      rootDir: process.cwd(),
+      iosDir,
+      versionName: '1.1.4',
+      buildNumber: 10104,
+      allowHttp: false,
+    });
+
+    const plistOut = fs.readFileSync(path.join(appDir, 'Info.plist'), 'utf8');
+    assert.match(plistOut, /<key>CFBundleDisplayName<\/key>\s*<string>StudyStream<\/string>/);
+    assert.match(plistOut, /<key>CFBundleShortVersionString<\/key>\s*<string>1\.1\.4<\/string>/);
+    assert.match(plistOut, /<key>CFBundleVersion<\/key>\s*<string>10104<\/string>/);
+    assert.match(plistOut, /<key>UIFileSharingEnabled<\/key>\s*<true\/>/);
+    assert.match(plistOut, /<key>LSSupportsOpeningDocumentsInPlace<\/key>\s*<true\/>/);
+    assert.match(plistOut, /<key>ITSAppUsesNonExemptEncryption<\/key>\s*<false\/>/);
+    assert.match(plistOut, /<key>UIBackgroundModes<\/key>\s*<array>\s*<string>audio<\/string>\s*<\/array>/);
+    assert.match(plistOut, /<key>NSPhotoLibraryUsageDescription<\/key>/);
+    assert.match(plistOut, /<key>NSPhotoLibraryAddUsageDescription<\/key>/);
+    assert.match(plistOut, /<key>NSAllowsLocalNetworking<\/key>\s*<true\/>/);
+    assert.doesNotMatch(plistOut, /<key>NSAllowsArbitraryLoads<\/key>/);
+    for (const loc of ['en', 'ar', 'nl', 'fr', 'de', 'es', 'tr']) {
+      assert.match(plistOut, new RegExp(`<string>${loc}</string>`));
+    }
+    assert.equal(plistOut.match(/<key>CFBundleLocalizations<\/key>/g)?.length, 1);
+    assert.equal(plistOut.match(/<key>UIFileSharingEnabled<\/key>/g)?.length, 1);
+    assert.equal(plistOut.match(/<key>NSAppTransportSecurity<\/key>/g)?.length, 1);
+
+    const pbxOut = fs.readFileSync(path.join(xcodeProjDir, 'project.pbxproj'), 'utf8');
+    assert.match(pbxOut, /MARKETING_VERSION = 1\.1\.4;/);
+    assert.match(pbxOut, /CURRENT_PROJECT_VERSION = 10104;/);
+
+    // Verify allowHttp: true updates NSAppTransportSecurity cleanly without duplicating the block
+    applyIosNativePatch({
+      rootDir: process.cwd(),
+      iosDir,
+      versionName: '1.1.4',
+      buildNumber: 10104,
+      allowHttp: true,
+    });
+    const plistHttpOut = fs.readFileSync(path.join(appDir, 'Info.plist'), 'utf8');
+    assert.match(plistHttpOut, /<key>NSAllowsArbitraryLoads<\/key>\s*<true\/>/);
+    assert.equal(plistHttpOut.match(/<key>NSAppTransportSecurity<\/key>/g)?.length, 1);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 

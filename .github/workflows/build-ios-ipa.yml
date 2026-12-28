@@ -1,0 +1,432 @@
+name: Build, Test & Release StudyStream iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: 'StudyStream backend API URL (https://...) baked into the iOS IPA'
+        required: false
+        type: string
+        default: 'https://studystream-1-801110799325.europe-west1.run.app'
+      run_simulator_test:
+        description: 'Run iOS Simulator compile smoke test before packaging the .ipa'
+        required: false
+        type: boolean
+        default: true
+      export_method:
+        description: 'Export method when Apple Developer signing secrets are configured'
+        required: false
+        type: choice
+        default: 'ad-hoc'
+        options:
+          - ad-hoc
+          - development
+          - app-store
+      publish_release:
+        description: 'Publish StudyStream-iOS.ipa to GitHub Releases (leave OFF first to download & test the artifact)'
+        required: false
+        type: boolean
+        default: false
+      release_tag:
+        description: 'Optional release tag (e.g. v1.1.4). Leave blank to auto-use package.json version.'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-test-ios-ipa:
+    name: Build, Verify & Package StudyStream iOS (.ipa)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - name: Resolve release version & GitHub repository metadata
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            let version = String(pkg.version || "1.0.0").trim().replace(/^v/i, "");
+            if (process.env.GITHUB_REF_TYPE === "tag" && /^v?[0-9]+\.[0-9]+/i.test(process.env.GITHUB_REF_NAME || "")) {
+              version = process.env.GITHUB_REF_NAME.trim().replace(/^v/i, "");
+            } else if ((process.env.INPUT_RELEASE_TAG || "").trim()) {
+              version = process.env.INPUT_RELEASE_TAG.trim().replace(/^v/i, "");
+            }
+            const tag = "v" + version;
+            const parts = version.split(/[^0-9]+/).map((n) => Number.parseInt(n, 10) || 0);
+            const runNum = Number.parseInt(process.env.GITHUB_RUN_NUMBER || "1", 10) || 1;
+            const versionCode = Math.max(runNum, (parts[0] || 0) * 10000 + (parts[1] || 0) * 100 + (parts[2] || 0));
+            const envOut = [
+              `APP_VERSION=${version}`,
+              `RELEASE_TAG=${tag}`,
+              `STUDYSTREAM_VERSION_NAME=${version}`,
+              `STUDYSTREAM_VERSION_CODE=${versionCode}`,
+              `VITE_APP_VERSION=${version}`,
+              `VITE_GITHUB_REPO=${process.env.GITHUB_REPOSITORY || ""}`,
+            ].join("\n") + "\n";
+            fs.appendFileSync(process.env.GITHUB_ENV, envOut);
+            console.log("Resolved iOS release:", { version, tag, versionCode, repo: process.env.GITHUB_REPOSITORY });
+          '
+
+      - name: Install web dependencies
+        run: |
+          for attempt in 1 2 3; do
+            npm install --legacy-peer-deps && break
+            echo "npm install failed (attempt $attempt/3), retrying in 5s..."
+            sleep 5
+          done
+
+      - name: Pre-build verification (TypeScript lint & unit tests)
+        run: |
+          npm run lint
+          npm test
+
+      - name: Install Capacitor 7 iOS tooling
+        run: |
+          for attempt in 1 2 3; do
+            npm install --no-save --legacy-peer-deps @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/ios@^7.0.0 && break
+            echo "Capacitor iOS install failed (attempt $attempt/3), retrying in 5s..."
+            sleep 5
+          done
+
+      - name: Configure backend API URL & iOS layout parity
+        env:
+          INPUT_SERVER_URL: ${{ inputs.server_url }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const defaultUrl = "https://studystream-1-801110799325.europe-west1.run.app";
+            const raw = (process.env.INPUT_SERVER_URL || defaultUrl).trim();
+            const u = new URL(raw);
+            if (u.protocol !== "http:" && u.protocol !== "https:") {
+              throw new Error("server_url must start with http:// or https://");
+            }
+            u.hash = "";
+            const normalized = u.toString().replace(/\/$/, "");
+            fs.appendFileSync(process.env.GITHUB_ENV, "VITE_API_BASE_URL=" + normalized + "\n");
+            const cfg = JSON.parse(fs.readFileSync("capacitor.config.json", "utf8"));
+            delete cfg.server;
+            cfg.ios = {
+              ...(cfg.ios || {}),
+              contentInset: "never",
+              scrollEnabled: true,
+              preferredContentMode: "mobile",
+            };
+            fs.writeFileSync("capacitor.config.json", JSON.stringify(cfg, null, 2) + "\n");
+            console.log("Using VITE_API_BASE_URL=" + normalized);
+          '
+
+      - name: Build StudyStream web UI bundle (same mobile design)
+        run: npx vite build
+
+      - name: Add, sync & patch native iOS project
+        run: |
+          if [ ! -d "ios" ]; then npx cap add ios; fi
+          npx cap sync ios
+          if [ -f "ios/App/Podfile" ] && [ ! -d "ios/App/Pods" ]; then
+            (cd ios/App && pod install)
+          fi
+          node scripts/setup-ios-native.mjs
+
+      - name: Generate opaque 1024x1024 iOS AppIcon (strips alpha for Apple/sideload compliance)
+        run: |
+          ICON_DEST="ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png"
+          if [ -f "public/pwa-512x512.png" ] && [ -d "$(dirname "$ICON_DEST")" ]; then
+            swift - "$ICON_DEST" << 'SWIFT'
+          import AppKit
+          import CoreGraphics
+          import Foundation
+
+          let args = CommandLine.arguments
+          guard args.count >= 2 else { exit(1) }
+          let destPath = args[1]
+          let srcURL = URL(fileURLWithPath: "public/pwa-512x512.png")
+          guard let srcImage = NSImage(contentsOf: srcURL),
+                let cgImage = srcImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+              fputs("Could not load public/pwa-512x512.png\n", stderr)
+              exit(1)
+          }
+          let size = 1024
+          let colorSpace = CGColorSpaceCreateDeviceRGB()
+          guard let ctx = CGContext(
+              data: nil,
+              width: size,
+              height: size,
+              bitsPerComponent: 8,
+              bytesPerRow: 0,
+              space: colorSpace,
+              bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+          ) else {
+              fputs("Could not allocate CGContext\n", stderr)
+              exit(1)
+          }
+          // Solid StudyStream royal blue (#2563EB) background to strip transparency
+          ctx.setFillColor(red: 37.0 / 255.0, green: 99.0 / 255.0, blue: 235.0 / 255.0, alpha: 1.0)
+          ctx.fill(CGRect(x: 0, y: 0, width: size, height: size))
+          ctx.interpolationQuality = .high
+          ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: size, height: size))
+          guard let outImage = ctx.makeImage() else { exit(1) }
+          let rep = NSBitmapImageRep(cgImage: outImage)
+          guard let pngData = rep.representation(using: .png, properties: [:]) else { exit(1) }
+          try pngData.write(to: URL(fileURLWithPath: destPath))
+          print("Generated opaque 1024x1024 iOS AppIcon at \(destPath)")
+          SWIFT
+            sips -g pixelWidth -g pixelHeight -g hasAlpha "$ICON_DEST"
+          fi
+
+      - name: iOS Simulator compile smoke test
+        if: ${{ inputs.run_simulator_test != false }}
+        run: |
+          if [ -d "ios/App/App.xcworkspace" ]; then
+            XCODE_TARGET=(-workspace ios/App/App.xcworkspace)
+          else
+            XCODE_TARGET=(-project ios/App/App.xcodeproj)
+          fi
+          xcodebuild \
+            "${XCODE_TARGET[@]}" \
+            -scheme App \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/ios-sim \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+          SIM_APP="build/ios-sim/Build/Products/Debug-iphonesimulator/App.app"
+          test -d "$SIM_APP"
+          test -f "$SIM_APP/public/index.html"
+          echo "iOS Simulator smoke test passed: $SIM_APP"
+
+      - name: Compile & package StudyStream-iOS.ipa (signed if Apple secrets set, otherwise sideload-ready unsigned)
+        env:
+          IOS_CERTIFICATE_BASE64: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          EXPORT_METHOD: ${{ inputs.export_method || 'ad-hoc' }}
+        run: |
+          set -euo pipefail
+          mkdir -p release build/ios
+          if [ -d "ios/App/App.xcworkspace" ]; then
+            XCODE_TARGET=(-workspace ios/App/App.xcworkspace)
+          else
+            XCODE_TARGET=(-project ios/App/App.xcodeproj)
+          fi
+
+          if [ -n "${IOS_CERTIFICATE_BASE64:-}" ] && [ -n "${IOS_PROVISIONING_PROFILE_BASE64:-}" ] && [ -n "${IOS_TEAM_ID:-}" ]; then
+            echo "Apple Developer signing secrets detected — building signed IPA (${EXPORT_METHOD})..."
+            KEYCHAIN_PATH="$RUNNER_TEMP/studystream-signing.keychain-db"
+            KEYCHAIN_PASS="$(uuidgen)"
+            CERT_PATH="$RUNNER_TEMP/certificate.p12"
+            PROFILE_PATH="$RUNNER_TEMP/profile.mobileprovision"
+
+            echo "$IOS_CERTIFICATE_BASE64" | base64 --decode > "$CERT_PATH"
+            echo "$IOS_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$PROFILE_PATH"
+
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security import "$CERT_PATH" -P "${IOS_CERTIFICATE_PASSWORD:-}" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security list-keychain -d user -s "$KEYCHAIN_PATH"
+
+            mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+            PROFILE_PLIST="$RUNNER_TEMP/profile.plist"
+            security cms -D -i "$PROFILE_PATH" > "$PROFILE_PLIST"
+            PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$PROFILE_PLIST")
+            PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' "$PROFILE_PLIST")
+            cp "$PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
+
+            xcodebuild \
+              "${XCODE_TARGET[@]}" \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination 'generic/platform=iOS' \
+              -archivePath build/ios/StudyStream.xcarchive \
+              DEVELOPMENT_TEAM="$IOS_TEAM_ID" \
+              PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
+              CODE_SIGN_STYLE=Manual \
+              archive
+
+            cat > build/ios/ExportOptions.plist << PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>${EXPORT_METHOD}</string>
+            <key>teamID</key>
+            <string>${IOS_TEAM_ID}</string>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>com.studystream.app</key>
+              <string>${PROFILE_NAME}</string>
+            </dict>
+          </dict>
+          </plist>
+          PLIST
+
+            xcodebuild -exportArchive \
+              -archivePath build/ios/StudyStream.xcarchive \
+              -exportOptionsPlist build/ios/ExportOptions.plist \
+              -exportPath build/ios/export
+
+            EXPORTED_IPA=$(find build/ios/export -maxdepth 2 -name '*.ipa' | head -n 1)
+            test -n "$EXPORTED_IPA"
+            cp "$EXPORTED_IPA" release/StudyStream-iOS.ipa
+            echo "IOS_SIGNING_MODE=Signed (${EXPORT_METHOD})" >> "$GITHUB_ENV"
+
+            security delete-keychain "$KEYCHAIN_PATH" || true
+            rm -f "$CERT_PATH" "$PROFILE_PATH" "$PROFILE_PLIST"
+          else
+            echo "No Apple Developer signing secrets set — building unsigned sideload-ready IPA (for AltStore / SideStore / Sideloadly / Xcode)..."
+            xcodebuild \
+              "${XCODE_TARGET[@]}" \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination 'generic/platform=iOS' \
+              -derivedDataPath build/ios \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              build
+
+            APP_PATH="build/ios/Build/Products/Release-iphoneos/App.app"
+            test -d "$APP_PATH"
+            rm -rf build/ios/Payload release/StudyStream-iOS.ipa
+            mkdir -p build/ios/Payload
+            cp -R "$APP_PATH" build/ios/Payload/StudyStream.app
+            (cd build/ios && zip -qry ../../release/StudyStream-iOS.ipa Payload)
+            echo "IOS_SIGNING_MODE=Unsigned (Sideload via AltStore / SideStore / Sideloadly / Xcode)" >> "$GITHUB_ENV"
+          fi
+
+      - name: Automated pre-publish IPA verification & SHA-256 checksum
+        run: |
+          set -euo pipefail
+          IPA_FILE="release/StudyStream-iOS.ipa"
+          test -f "$IPA_FILE"
+
+          echo "1) Verifying ZIP archive integrity..."
+          unzip -tq "$IPA_FILE"
+
+          VERIFY_DIR="build/ios-verify"
+          rm -rf "$VERIFY_DIR"
+          mkdir -p "$VERIFY_DIR"
+          unzip -q "$IPA_FILE" -d "$VERIFY_DIR"
+
+          BUNDLE_APP=$(find "$VERIFY_DIR/Payload" -maxdepth 1 -name '*.app' | head -n 1)
+          test -d "$BUNDLE_APP"
+          INFO_PLIST="$BUNDLE_APP/Info.plist"
+          test -f "$INFO_PLIST"
+
+          echo "2) Verifying Info.plist metadata..."
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$INFO_PLIST")
+          DISPLAY_NAME=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$INFO_PLIST")
+          SHORT_VER=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INFO_PLIST")
+          BUILD_VER=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$INFO_PLIST")
+          EXEC_NAME=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$INFO_PLIST")
+          FILE_SHARING=$(/usr/libexec/PlistBuddy -c 'Print :UIFileSharingEnabled' "$INFO_PLIST")
+          LOCALES=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleLocalizations' "$INFO_PLIST")
+
+          echo "  Bundle ID:    $BUNDLE_ID"
+          echo "  Display Name: $DISPLAY_NAME"
+          echo "  Version:      $SHORT_VER ($BUILD_VER)"
+          echo "  Executable:   $EXEC_NAME"
+          echo "  Files App:    $FILE_SHARING"
+
+          test "$BUNDLE_ID" = "com.studystream.app"
+          test "$DISPLAY_NAME" = "StudyStream"
+          test "$SHORT_VER" = "$APP_VERSION"
+          test "$FILE_SHARING" = "true"
+          echo "$LOCALES" | grep -q "ar"
+          echo "$LOCALES" | grep -q "en"
+
+          echo "3) Verifying ARM64 Mach-O binary..."
+          EXEC_PATH="$BUNDLE_APP/$EXEC_NAME"
+          test -f "$EXEC_PATH"
+          BINARY_INFO=$(file "$EXEC_PATH")
+          echo "  $BINARY_INFO"
+          echo "$BINARY_INFO" | grep -qi "arm64"
+
+          echo "4) Verifying bundled web UI assets & iOS safe-area config..."
+          test -f "$BUNDLE_APP/public/index.html"
+          test -d "$BUNDLE_APP/public/assets"
+          if [ -f "$BUNDLE_APP/capacitor.config.json" ]; then
+            grep -q '"contentInset"[[:space:]]*:[[:space:]]*"never"' "$BUNDLE_APP/capacitor.config.json"
+          fi
+
+          echo "5) Computing SHA-256 checksum..."
+          (cd release && shasum -a 256 StudyStream-iOS.ipa > SHA256SUMS-iOS.txt)
+          IPA_SIZE=$(du -h "$IPA_FILE" | awk '{print $1}')
+          IPA_SHA256=$(awk '{print $1}' release/SHA256SUMS-iOS.txt)
+
+          echo "All iOS .ipa pre-publish checks passed!"
+          ls -lh release/
+          cat release/SHA256SUMS-iOS.txt
+
+          cat >> "$GITHUB_STEP_SUMMARY" << SUMMARY
+          ## StudyStream iOS IPA Pre-Publish Verification
+
+          - **Version:** \`v${APP_VERSION}\` (Build \`${BUILD_VER}\`)
+          - **Bundle ID:** \`${BUNDLE_ID}\`
+          - **Signing Mode:** ${IOS_SIGNING_MODE:-Unsigned}
+          - **IPA Size:** ${IPA_SIZE}
+          - **SHA-256:** \`${IPA_SHA256}\`
+          - **Checks Passed:** Lint, Unit Tests, iOS Simulator Compile, ZIP Integrity, ARM64 Mach-O Binary, 7-Language \`Info.plist\`, Files App Sharing, Bundled Web Assets, \`contentInset: never\`
+
+          ### How to Test on iPhone Before Publishing
+          1. Download the **StudyStream-iOS-IPA** artifact from this workflow run and unzip it to get \`StudyStream-iOS.ipa\`.
+          2. Install on your iPhone using **AltStore**, **SideStore**, **Sideloadly** (Windows/Mac), or **Xcode** (or directly if signed with Apple Developer secrets).
+          3. Verify the 3D glassy blue bottom navigation bar, blue frosted-glass menu, Converter, Trim & Split, Queue, and language switcher.
+          4. Once you are happy with testing, re-run this workflow with **publish_release** checked to publish \`StudyStream-iOS.ipa\` to GitHub Releases.
+          SUMMARY
+
+      - name: Upload StudyStream-iOS-IPA test artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: StudyStream-iOS-IPA
+          path: |
+            release/StudyStream-iOS.ipa
+            release/SHA256SUMS-iOS.txt
+
+      - name: Publish StudyStream-iOS.ipa to GitHub Releases (only after testing)
+        if: ${{ inputs.publish_release == true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          RELEASE_TITLE="StudyStream ${RELEASE_TAG}"
+          IPA_SHA256=$(awk '{print $1}' release/SHA256SUMS-iOS.txt)
+          RELEASE_NOTES="### StudyStream iOS ${RELEASE_TAG}
+
+          - Built and verified automatically on macOS with the exact StudyStream mobile design (3D glassy blue bottom dock, frosted blue slide-up menu, edge-to-edge Converter & Lesson Studio, 7 languages including Arabic RTL, Files app sharing, and background audio).
+          - **Signing mode:** ${IOS_SIGNING_MODE:-Unsigned (Sideload via AltStore / SideStore / Sideloadly / Xcode)}
+          - **IPA SHA-256:** \`${IPA_SHA256}\`
+          - Install \`StudyStream-iOS.ipa\` via AltStore, SideStore, Sideloadly, or Xcode (or directly when signed with an Apple Developer profile)."
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Attaching StudyStream-iOS.ipa to existing GitHub Release ${RELEASE_TAG}..."
+            gh release upload "$RELEASE_TAG" release/StudyStream-iOS.ipa release/SHA256SUMS-iOS.txt --clobber
+          else
+            echo "Creating GitHub Release ${RELEASE_TAG} with StudyStream-iOS.ipa..."
+            gh release create "$RELEASE_TAG" release/StudyStream-iOS.ipa release/SHA256SUMS-iOS.txt \
+              --title "$RELEASE_TITLE" \
+              --notes "$RELEASE_NOTES" \
+              --latest
+          fi

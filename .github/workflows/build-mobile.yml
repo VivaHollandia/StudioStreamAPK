@@ -147,6 +147,7 @@ jobs:
             fs.appendFileSync(process.env.GITHUB_ENV, "VITE_API_BASE_URL=" + normalized + "\n");
             const cfg = JSON.parse(fs.readFileSync("capacitor.config.json", "utf8"));
             delete cfg.server;
+            cfg.ios = { ...(cfg.ios || {}), contentInset: "never", scrollEnabled: true, preferredContentMode: "mobile" };
             fs.writeFileSync("capacitor.config.json", JSON.stringify(cfg, null, 2) + "\n");
             console.log("Using VITE_API_BASE_URL=" + normalized);
           '
@@ -154,23 +155,33 @@ jobs:
       - name: Build StudyStream web UI bundle (bundled inside iOS app)
         run: npx vite build
 
-      - name: Add and sync native iOS project
+      - name: Add, sync & patch native iOS project
         run: |
           if [ ! -d "ios" ]; then npx cap add ios; fi
+          npx cap sync ios
+          if [ -f "ios/App/Podfile" ] && [ ! -d "ios/App/Pods" ]; then
+            (cd ios/App && pod install)
+          fi
+          node scripts/setup-ios-native.mjs
           ICON_DEST="ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png"
           if [ -f "public/pwa-512x512.png" ] && [ -d "$(dirname "$ICON_DEST")" ]; then
             sips -z 1024 1024 public/pwa-512x512.png --out "$ICON_DEST" || true
           fi
-          npx cap sync ios
 
       - name: Compile unsigned iOS .ipa
         run: |
           mkdir -p release build/ios
+          if [ -d "ios/App/App.xcworkspace" ]; then
+            XCODE_TARGET=(-workspace ios/App/App.xcworkspace)
+          else
+            XCODE_TARGET=(-project ios/App/App.xcodeproj)
+          fi
           xcodebuild \
-            -project ios/App/App.xcodeproj \
+            "${XCODE_TARGET[@]}" \
             -scheme App \
             -configuration Release \
             -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
             -derivedDataPath build/ios \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
