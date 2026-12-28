@@ -7,6 +7,13 @@ const http = require('node:http');
 const net = require('node:net');
 const path = require('node:path');
 const fs = require('node:fs');
+const {
+  checkForDesktopGitHubUpdate,
+  downloadFileWithProgress,
+  isAllowedGitHubDownloadUrl,
+  launchDownloadedDesktopInstaller,
+  sanitizeInstallerFilename,
+} = require('./desktop-updater.cjs');
 
 let mainWindow = null;
 let expressServer = null;
@@ -502,6 +509,107 @@ app.whenReady().then(async () => {
     fs.mkdirSync(mediaDir, { recursive: true });
     await shell.openPath(mediaDir);
     return mediaDir;
+  });
+
+  ipcMain.handle('studystream:get-app-version', async () => ({
+    versionName: app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+    isPortable: Boolean(process.env.PORTABLE_EXECUTABLE_FILE),
+  }));
+
+  ipcMain.handle('studystream:check-desktop-update', async (_event, options) => {
+    const repo = options && typeof options.repo === 'string' ? options.repo : '';
+    return checkForDesktopGitHubUpdate({
+      repo,
+      currentVersion: app.getVersion(),
+      platform: process.platform,
+      arch: process.arch,
+      isPortable: Boolean(process.env.PORTABLE_EXECUTABLE_FILE),
+    });
+  });
+
+  let activeDesktopUpdatePromise = null;
+  ipcMain.handle('studystream:download-install-desktop-update', async (_event, options) => {
+    if (activeDesktopUpdatePromise) {
+      return activeDesktopUpdatePromise;
+    }
+    const assetUrl = options && typeof options.assetUrl === 'string' ? options.assetUrl.trim() : '';
+    if (!isAllowedGitHubDownloadUrl(assetUrl)) {
+      throw new Error('Blocked unsafe desktop update URL.');
+    }
+    const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
+    const safeName = sanitizeInstallerFilename(options?.fileName, process.platform);
+    const targetDir =
+      process.platform === 'darwin' || isPortable
+        ? app.getPath('downloads')
+        : path.join(app.getPath('temp'), 'StudyStream-Updates');
+    const destPath = path.join(targetDir, safeName);
+
+    const emitProgress = (evt) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('studystream:update-progress', evt);
+        if (evt.status === 'downloading' && typeof evt.progress === 'number') {
+          mainWindow.setProgressBar(Math.min(0.99, Math.max(0.02, evt.progress / 100)));
+        } else {
+          mainWindow.setProgressBar(-1);
+        }
+      }
+    };
+
+    activeDesktopUpdatePromise = (async () => {
+      try {
+        emitProgress({
+          status: 'downloading',
+          progress: 2,
+          downloadedBytes: 0,
+          totalBytes: 0,
+          message: `Downloading ${safeName}...`,
+        });
+
+        const downloaded = await downloadFileWithProgress(assetUrl, destPath, emitProgress);
+
+        emitProgress({
+          status: 'installing',
+          progress: 100,
+          downloadedBytes: downloaded.bytes,
+          totalBytes: downloaded.bytes,
+          message:
+            process.platform === 'win32'
+              ? 'Launching Windows installer...'
+              : 'Opening macOS installer...',
+        });
+
+        const launchResult = await launchDownloadedDesktopInstaller({
+          destPath: downloaded.destPath,
+          platform: process.platform,
+          isPortable,
+          shell,
+          onBeforeQuit: () => {
+            app.quit();
+          },
+        });
+
+        return {
+          ...launchResult,
+          fileName: safeName,
+          bytes: downloaded.bytes,
+        };
+      } catch (err) {
+        emitProgress({
+          status: 'error',
+          progress: 0,
+          downloadedBytes: 0,
+          totalBytes: 0,
+          message: err instanceof Error ? err.message : 'Desktop update download failed.',
+        });
+        throw err;
+      } finally {
+        activeDesktopUpdatePromise = null;
+      }
+    })();
+
+    return activeDesktopUpdatePromise;
   });
 
   session.defaultSession.on('will-download', (_event, item) => {

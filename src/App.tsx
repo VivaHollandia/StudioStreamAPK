@@ -40,9 +40,9 @@ import {
 } from './lib/native-android-downloader';
 import {
   checkForGitHubReleaseUpdate,
-  downloadAndInstallAndroidUpdate,
+  downloadAndInstallAppUpdate,
   getConfiguredUpdateRepo,
-  isNativeAndroidUpdaterAvailable,
+  isNativeAppUpdaterAvailable,
   subscribeUpdateProgress,
   type AndroidUpdateProgressEvent,
   type GitHubUpdateCheckResult,
@@ -197,9 +197,9 @@ export default function App() {
     return subscribeSharedUrl(openWithSharedUrl);
   }, []);
 
-  // Android APK: silently check GitHub Releases for newer APK versions on launch
+  // Android APK & Desktop (Windows / macOS): silently check GitHub Releases for newer versions on launch
   useEffect(() => {
-    if (!isNativeAndroidUpdaterAvailable()) return;
+    if (!isNativeAppUpdaterAvailable()) return;
     const repo = getConfiguredUpdateRepo();
     if (!repo) return;
 
@@ -213,7 +213,7 @@ export default function App() {
     const timer = window.setTimeout(() => {
       void checkForGitHubReleaseUpdate(repo)
         .then((res) => {
-          if (res.updateAvailable && res.apkUrl) {
+          if (res.updateAvailable && (res.assetUrl || res.apkUrl)) {
             setAvailableUpdate(res);
           }
         })
@@ -229,19 +229,20 @@ export default function App() {
   }, []);
 
   async function handleBannerInstallUpdate() {
-    if (!availableUpdate?.apkUrl) return;
+    const downloadUrl = availableUpdate?.assetUrl || availableUpdate?.apkUrl;
+    if (!downloadUrl) return;
     setUpdatingApk(true);
     setUpdateProgress({
       status: 'downloading',
       progress: 5,
       downloadedBytes: 0,
-      totalBytes: availableUpdate.apkSize || 0,
+      totalBytes: availableUpdate?.assetSize || availableUpdate?.apkSize || 0,
       message: t.updateDownloading,
     });
     try {
-      const res = await downloadAndInstallAndroidUpdate(
-        availableUpdate.apkUrl,
-        availableUpdate.apkName
+      const res = await downloadAndInstallAppUpdate(
+        downloadUrl,
+        availableUpdate?.assetName || availableUpdate?.apkName
       );
       if (res.status === 'permission_required') {
         setUpdatingApk(false);
@@ -258,6 +259,15 @@ export default function App() {
             'Signing key changed — the new APK was saved to Downloads. Uninstall the old app once, then install from Downloads.',
           'error'
         );
+      } else if (res.status === 'opened_installer') {
+        setUpdatingApk(false);
+        setUpdateProgress(null);
+        notify(
+          res.message ||
+            'Opened the StudyStream installer — drag StudyStream into Applications and relaunch.'
+        );
+      } else if (res.status === 'installing' && res.message) {
+        notify(res.message);
       }
     } catch (err) {
       setUpdatingApk(false);

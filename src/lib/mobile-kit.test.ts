@@ -589,5 +589,190 @@ test('setup-ios-native.mjs idempotently configures Info.plist, 7 languages, File
   }
 });
 
+test('electron/desktop-updater.cjs picks matching Windows (.exe) and macOS (.dmg arm64/x64) release assets, handles private repos, and blocks unsafe URLs', async () => {
+  const { createRequire } = await import('node:module');
+  const require = createRequire(import.meta.url);
+  const desktopUpdater = require('../../electron/desktop-updater.cjs');
+
+  const assets = [
+    {
+      name: 'StudyStream-Android-OnPhone.apk',
+      browser_download_url: 'https://github.com/octocat/studystream/releases/download/v1.2.0/StudyStream-Android-OnPhone.apk',
+      size: 70_000_000,
+    },
+    {
+      name: 'StudyStream-1.2.0-arm64.dmg',
+      browser_download_url: 'https://github.com/octocat/studystream/releases/download/v1.2.0/StudyStream-1.2.0-arm64.dmg',
+      size: 130_000_000,
+    },
+    {
+      name: 'StudyStream-1.2.0-x64.dmg',
+      browser_download_url: 'https://github.com/octocat/studystream/releases/download/v1.2.0/StudyStream-1.2.0-x64.dmg',
+      size: 132_000_000,
+    },
+    {
+      name: 'StudyStream-Setup-1.2.0.exe',
+      browser_download_url: 'https://github.com/octocat/studystream/releases/download/v1.2.0/StudyStream-Setup-1.2.0.exe',
+      size: 115_000_000,
+    },
+    {
+      name: 'StudyStream-Portable-1.2.0.exe',
+      browser_download_url: 'https://github.com/octocat/studystream/releases/download/v1.2.0/StudyStream-Portable-1.2.0.exe',
+      size: 116_000_000,
+    },
+  ];
+
+  // Windows Setup vs Portable selection
+  assert.equal(
+    desktopUpdater.pickDesktopReleaseAsset(assets, { platform: 'win32', arch: 'x64', isPortable: false })?.name,
+    'StudyStream-Setup-1.2.0.exe'
+  );
+  assert.equal(
+    desktopUpdater.pickDesktopReleaseAsset(assets, { platform: 'win32', arch: 'x64', isPortable: true })?.name,
+    'StudyStream-Portable-1.2.0.exe'
+  );
+
+  // macOS Apple Silicon (arm64) vs Intel (x64) selection
+  assert.equal(
+    desktopUpdater.pickDesktopReleaseAsset(assets, { platform: 'darwin', arch: 'arm64' })?.name,
+    'StudyStream-1.2.0-arm64.dmg'
+  );
+  assert.equal(
+    desktopUpdater.pickDesktopReleaseAsset(assets, { platform: 'darwin', arch: 'x64' })?.name,
+    'StudyStream-1.2.0-x64.dmg'
+  );
+
+  // Filename sanitization & URL allowlist
+  assert.equal(desktopUpdater.sanitizeInstallerFilename('../evil/Setup.exe', 'win32'), 'Setup.exe');
+  assert.equal(desktopUpdater.sanitizeInstallerFilename('StudyStream-1.2.0', 'darwin'), 'StudyStream-1.2.0.dmg');
+  assert.equal(desktopUpdater.isAllowedGitHubDownloadUrl('https://objects.githubusercontent.com/a/app.dmg'), true);
+  assert.equal(desktopUpdater.isAllowedGitHubDownloadUrl('https://evil.example.com/app.exe'), false);
+
+  // Mock GitHub API check: latest release only has APK, earlier release has Desktop installer
+  const check = await desktopUpdater.checkForDesktopGitHubUpdate({
+    repo: 'octocat/studystream',
+    currentVersion: '1.1.4',
+    platform: 'win32',
+    arch: 'x64',
+    fetchJsonImpl: async (url: string) => {
+      if (url.endsWith('/releases/latest')) {
+        return { status: 200, json: { tag_name: 'v1.2.1', assets: [assets[0]] } };
+      }
+      return {
+        status: 200,
+        json: [
+          { tag_name: 'v1.2.1', draft: false, assets: [assets[0]] },
+          { tag_name: 'v1.2.0', draft: false, name: 'StudyStream v1.2.0', assets },
+        ],
+      };
+    },
+  });
+  assert.equal(check.updateAvailable, true);
+  assert.equal(check.latestVersion, '1.2.0');
+  assert.equal(check.assetName, 'StudyStream-Setup-1.2.0.exe');
+
+  // Private repo detection
+  const privateCheck = await desktopUpdater.checkForDesktopGitHubUpdate({
+    repo: 'octocat/private-repo',
+    currentVersion: '1.1.4',
+    platform: 'darwin',
+    arch: 'arm64',
+    fetchJsonImpl: async () => ({ status: 404, json: { message: 'Not Found' } }),
+  });
+  assert.equal(privateCheck.repoNotAccessible, true);
+  assert.equal(privateCheck.updateAvailable, false);
+});
+
+test('desktop updater bridge integrates cleanly with renderer update checker, progress stream, and installer trigger', async () => {
+  const {
+    checkForGitHubReleaseUpdate,
+    downloadAndInstallAppUpdate,
+    getDesktopUpdaterPlatform,
+    getInstalledAppVersion,
+    isDesktopUpdaterAvailable,
+    isNativeAppUpdaterAvailable,
+    subscribeUpdateProgress,
+  } = await import('./native-android-updater.ts');
+
+  const g = globalThis as unknown as { window?: Record<string, unknown> };
+  const prevWindow = g.window;
+  const listeners: Array<(evt: { status: 'downloading' | 'installing' | 'error'; progress: number; downloadedBytes: number; totalBytes: number; message: string }) => void> = [];
+
+  try {
+    g.window = {
+      studystreamDesktop: {
+        isDesktop: true,
+        platform: 'darwin',
+        arch: 'arm64',
+        getAppVersion: async () => ({
+          versionName: '1.1.4',
+          platform: 'darwin',
+          arch: 'arm64',
+          isPortable: false,
+        }),
+        checkForDesktopUpdate: async ({ repo }: { repo: string }) => ({
+          updateAvailable: true,
+          currentVersion: '1.1.4',
+          latestVersion: '1.2.0',
+          tagName: 'v1.2.0',
+          releaseName: `StudyStream ${repo} v1.2.0`,
+          assetUrl: `https://github.com/${repo}/releases/download/v1.2.0/StudyStream-1.2.0-arm64.dmg`,
+          assetName: 'StudyStream-1.2.0-arm64.dmg',
+          assetSize: 130_000_000,
+          platform: 'darwin',
+          arch: 'arm64',
+        }),
+        downloadAndInstallDesktopUpdate: async () => {
+          for (const fn of listeners) {
+            fn({
+              status: 'downloading',
+              progress: 72,
+              downloadedBytes: 93_600_000,
+              totalBytes: 130_000_000,
+              message: 'Downloading StudyStream-1.2.0-arm64.dmg...',
+            });
+          }
+          return {
+            status: 'opened_installer' as const,
+            message: 'Opened macOS installer (.dmg).',
+            fileName: 'StudyStream-1.2.0-arm64.dmg',
+          };
+        },
+        onUpdateProgress: (fn: (evt: { status: 'downloading' | 'installing' | 'error'; progress: number; downloadedBytes: number; totalBytes: number; message: string }) => void) => {
+          listeners.push(fn);
+          return () => {
+            const idx = listeners.indexOf(fn);
+            if (idx >= 0) listeners.splice(idx, 1);
+          };
+        },
+      },
+    };
+
+    assert.equal(isDesktopUpdaterAvailable(), true);
+    assert.equal(isNativeAppUpdaterAvailable(), true);
+    assert.equal(getDesktopUpdaterPlatform(), 'darwin');
+
+    const ver = await getInstalledAppVersion();
+    assert.equal(ver.versionName, '1.1.4');
+
+    const check = await checkForGitHubReleaseUpdate('octocat/studystream');
+    assert.equal(check.updateAvailable, true);
+    assert.equal(check.assetName, 'StudyStream-1.2.0-arm64.dmg');
+
+    const seenPct: number[] = [];
+    const unsub = subscribeUpdateProgress((evt) => seenPct.push(evt.progress));
+    const installRes = await downloadAndInstallAppUpdate(check.assetUrl!, check.assetName);
+    assert.equal(installRes.status, 'opened_installer');
+    assert.deepEqual(seenPct, [72]);
+    unsub();
+  } finally {
+    if (prevWindow === undefined) {
+      delete g.window;
+    } else {
+      g.window = prevWindow;
+    }
+  }
+});
+
 
 

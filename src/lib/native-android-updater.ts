@@ -17,6 +17,11 @@ export interface GitHubUpdateCheckResult {
   apkUrl?: string;
   apkName?: string;
   apkSize?: number;
+  assetUrl?: string;
+  assetName?: string;
+  assetSize?: number;
+  platform?: string;
+  arch?: string;
   noReleasesYet?: boolean;
   repoNotAccessible?: boolean;
 }
@@ -58,6 +63,46 @@ interface CapacitorGlobal {
   Plugins?: {
     StudyStreamUpdater?: StudyStreamUpdaterPluginInterface;
   };
+}
+
+interface DesktopUpdaterBridge {
+  isDesktop?: boolean;
+  platform?: string;
+  arch?: string;
+  getAppVersion?: () => Promise<{
+    versionName: string;
+    platform: string;
+    arch: string;
+    isPortable?: boolean;
+  }>;
+  checkForDesktopUpdate?: (options: { repo: string }) => Promise<{
+    updateAvailable: boolean;
+    currentVersion: string;
+    latestVersion: string;
+    tagName?: string;
+    releaseName?: string;
+    releaseNotes?: string;
+    publishedAt?: string;
+    releaseUrl?: string;
+    assetUrl?: string;
+    assetName?: string;
+    assetSize?: number;
+    platform?: string;
+    arch?: string;
+    noReleasesYet?: boolean;
+    repoNotAccessible?: boolean;
+  }>;
+  downloadAndInstallDesktopUpdate?: (options: {
+    assetUrl: string;
+    fileName?: string;
+  }) => Promise<{
+    status: 'installing' | 'opened_installer';
+    message?: string;
+    savedPath?: string;
+    fileName?: string;
+    bytes?: number;
+  }>;
+  onUpdateProgress?: (listener: (evt: AndroidUpdateProgressEvent) => void) => () => void;
 }
 
 const REPO_STORAGE_KEY = 'studystream_github_releases_repo';
@@ -180,8 +225,35 @@ function getUpdaterPlugin(): StudyStreamUpdaterPluginInterface | null {
   return cap.Plugins.StudyStreamUpdater;
 }
 
+function getDesktopUpdaterBridge(): DesktopUpdaterBridge | null {
+  if (typeof window === 'undefined') return null;
+  const bridge = (window as Window & { studystreamDesktop?: DesktopUpdaterBridge })
+    .studystreamDesktop;
+  if (
+    !bridge?.isDesktop ||
+    typeof bridge.checkForDesktopUpdate !== 'function' ||
+    typeof bridge.downloadAndInstallDesktopUpdate !== 'function'
+  ) {
+    return null;
+  }
+  return bridge;
+}
+
 export function isNativeAndroidUpdaterAvailable(): boolean {
   return getUpdaterPlugin() !== null;
+}
+
+export function isDesktopUpdaterAvailable(): boolean {
+  return getDesktopUpdaterBridge() !== null;
+}
+
+export function getDesktopUpdaterPlatform(): string | null {
+  const bridge = getDesktopUpdaterBridge();
+  return bridge?.platform || null;
+}
+
+export function isNativeAppUpdaterAvailable(): boolean {
+  return isNativeAndroidUpdaterAvailable() || isDesktopUpdaterAvailable();
 }
 
 export async function getInstalledAppVersion(): Promise<AppVersionInfo> {
@@ -189,6 +261,19 @@ export async function getInstalledAppVersion(): Promise<AppVersionInfo> {
   if (plugin) {
     try {
       return await plugin.getAppVersion();
+    } catch {
+      // Fall back to build-time version
+    }
+  }
+  const desktop = getDesktopUpdaterBridge();
+  if (desktop?.getAppVersion) {
+    try {
+      const info = await desktop.getAppVersion();
+      return {
+        packageName: 'app.studystream.desktop',
+        versionName: normalizeVersionString(info.versionName || getBuiltAppVersion()),
+        versionCode: 0,
+      };
     } catch {
       // Fall back to build-time version
     }
@@ -211,6 +296,32 @@ export async function checkForGitHubReleaseUpdate(
   const plugin = getUpdaterPlugin();
   if (plugin) {
     return plugin.checkForUpdate({ repo });
+  }
+
+  const desktop = getDesktopUpdaterBridge();
+  if (desktop?.checkForDesktopUpdate) {
+    const res = await desktop.checkForDesktopUpdate({ repo });
+    return {
+      updateAvailable: Boolean(res.updateAvailable),
+      currentVersion: res.currentVersion,
+      currentVersionCode: 0,
+      latestVersion: res.latestVersion,
+      tagName: res.tagName,
+      releaseName: res.releaseName,
+      releaseNotes: res.releaseNotes,
+      publishedAt: res.publishedAt,
+      releaseUrl: res.releaseUrl,
+      apkUrl: res.assetUrl || '',
+      apkName: res.assetName || '',
+      apkSize: res.assetSize || 0,
+      assetUrl: res.assetUrl || '',
+      assetName: res.assetName || '',
+      assetSize: res.assetSize || 0,
+      platform: res.platform || desktop.platform,
+      arch: res.arch || desktop.arch,
+      noReleasesYet: res.noReleasesYet,
+      repoNotAccessible: res.repoNotAccessible,
+    };
   }
 
   // Web / Desktop preview fallback using public GitHub Releases API
@@ -292,7 +403,12 @@ export async function downloadAndInstallAndroidUpdate(
   apkUrl: string,
   fileName?: string
 ): Promise<{
-  status: 'installing' | 'permission_required' | 'signature_mismatch' | 'browser_download';
+  status:
+    | 'installing'
+    | 'opened_installer'
+    | 'permission_required'
+    | 'signature_mismatch'
+    | 'browser_download';
   message?: string;
   savedPath?: string;
 }> {
@@ -302,6 +418,14 @@ export async function downloadAndInstallAndroidUpdate(
   const plugin = getUpdaterPlugin();
   if (plugin) {
     const res = await plugin.downloadAndInstallUpdate({ apkUrl, fileName });
+    return { status: res.status, message: res.message, savedPath: res.savedPath };
+  }
+  const desktop = getDesktopUpdaterBridge();
+  if (desktop?.downloadAndInstallDesktopUpdate) {
+    const res = await desktop.downloadAndInstallDesktopUpdate({
+      assetUrl: apkUrl,
+      fileName,
+    });
     return { status: res.status, message: res.message, savedPath: res.savedPath };
   }
   // Browser fallback: trigger a standard download anchor
@@ -317,9 +441,16 @@ export async function downloadAndInstallAndroidUpdate(
   return { status: 'browser_download' };
 }
 
+export const downloadAndInstallAppUpdate = downloadAndInstallAndroidUpdate;
+
 export function subscribeUpdateProgress(
   onProgress: (evt: AndroidUpdateProgressEvent) => void
 ): () => void {
+  const desktop = getDesktopUpdaterBridge();
+  if (desktop?.onUpdateProgress) {
+    return desktop.onUpdateProgress(onProgress);
+  }
+
   const plugin = getUpdaterPlugin();
   if (!plugin?.addListener) return () => {};
 

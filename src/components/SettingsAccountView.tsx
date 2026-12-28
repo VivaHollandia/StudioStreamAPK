@@ -474,9 +474,9 @@ export function SettingsAccountView({
               </p>
               {isDesktopApp && (
                 <p className="text-xs text-blue-700 dark:text-blue-300 leading-relaxed max-w-2xl pt-1">
-                  You are currently running the installed Desktop App. To update to newer changes, open StudyStream in your web browser, go to{' '}
-                  <strong className="font-semibold">Settings → Download Desktop App Kit (.zip)</strong>, quit this app, and rebuild with{' '}
-                  <code className="font-mono">Build-Mac-DMG.command</code> or <code className="font-mono">Build-Windows-EXE.bat</code>.
+                  You are currently running the installed Desktop App. Remote updates from GitHub Releases are checked automatically on launch — or click{' '}
+                  <strong className="font-semibold">Check for Updates</strong> in the{' '}
+                  <strong className="font-semibold">App Updates</strong> card above to download and install the latest Windows <code className="font-mono">.exe</code> or macOS <code className="font-mono">.dmg</code>.
                 </p>
               )}
             </div>

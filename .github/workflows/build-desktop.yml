@@ -1,15 +1,32 @@
-name: Build StudyStream Desktop Installers (.dmg & .exe)
+name: Build & Release StudyStream Desktop (.dmg & .exe)
 
 on:
-  workflow_dispatch:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish Windows (.exe) & macOS (.dmg) installers to GitHub Releases so installed desktop apps auto-update'
+        required: false
+        type: boolean
+        default: true
+      release_tag:
+        description: 'Optional release tag (e.g. v1.1.4). Leave blank to auto-use package.json version.'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: write
 
 jobs:
   build-mac-dmg:
     name: Build macOS (.dmg)
     runs-on: macos-latest
+    outputs:
+      app_version: ${{ steps.version.outputs.app_version }}
+      release_tag: ${{ steps.version.outputs.release_tag }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -18,6 +35,41 @@ jobs:
         uses: actions/setup-node@v5
         with:
           node-version: '24'
+
+      - name: Resolve release version & GitHub repository metadata
+        id: version
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            let version = String(pkg.version || "1.0.0").trim().replace(/^v/i, "");
+            if (process.env.GITHUB_REF_TYPE === "tag" && /^v?[0-9]+\.[0-9]+/i.test(process.env.GITHUB_REF_NAME || "")) {
+              version = process.env.GITHUB_REF_NAME.trim().replace(/^v/i, "");
+            } else if ((process.env.INPUT_RELEASE_TAG || "").trim()) {
+              version = process.env.INPUT_RELEASE_TAG.trim().replace(/^v/i, "");
+            }
+            const tag = "v" + version;
+            if (pkg.version !== version) {
+              pkg.version = version;
+              fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+            }
+            fs.appendFileSync(process.env.GITHUB_ENV, [
+              `APP_VERSION=${version}`,
+              `RELEASE_TAG=${tag}`,
+              `VITE_APP_VERSION=${version}`,
+              `VITE_GITHUB_REPO=${process.env.GITHUB_REPOSITORY || ""}`,
+            ].join("\n") + "\n");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, [
+              `app_version=${version}`,
+              `release_tag=${tag}`,
+            ].join("\n") + "\n");
+            console.log("Resolved macOS desktop release:", { version, tag, repo: process.env.GITHUB_REPOSITORY });
+          '
 
       - name: Install app dependencies
         run: npm install --legacy-peer-deps
@@ -32,7 +84,7 @@ jobs:
           npm run build:bins
           node -e '
             const fs = require("fs");
-            if (!fs.existsSync("electron/main.cjs") || !fs.existsSync("dist-server/server.cjs")) {
+            if (!fs.existsSync("electron/main.cjs") || !fs.existsSync("electron/desktop-updater.cjs") || !fs.existsSync("dist-server/server.cjs")) {
               throw new Error("Missing required desktop entry bundles before packaging.");
             }
           '
@@ -45,7 +97,7 @@ jobs:
               arch_dir="$(basename "$(dirname "$app_path")")"
               arch_label="${arch_dir#mac-}"
               if [ "$arch_label" = "mac" ]; then arch_label="x64"; fi
-              dmg_target="release/StudyStream-1.0.0-${arch_label}.dmg"
+              dmg_target="release/StudyStream-${APP_VERSION}-${arch_label}.dmg"
               stage_dir="$(mktemp -d /tmp/studystream-dmg.XXXXXX)"
               cp -R "$app_path" "$stage_dir/StudyStream.app"
               ln -s /Applications "$stage_dir/Applications"
@@ -54,6 +106,7 @@ jobs:
               rm -rf "$stage_dir"
             fi
           done
+          ls -lh release/*.dmg
 
       - name: Upload macOS .dmg artifacts
         uses: actions/upload-artifact@v6
@@ -66,6 +119,9 @@ jobs:
   build-windows-exe:
     name: Build Windows (.exe)
     runs-on: windows-latest
+    outputs:
+      app_version: ${{ steps.version.outputs.app_version }}
+      release_tag: ${{ steps.version.outputs.release_tag }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -75,6 +131,42 @@ jobs:
         with:
           node-version: '24'
 
+      - name: Resolve release version & GitHub repository metadata
+        id: version
+        shell: bash
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            let version = String(pkg.version || "1.0.0").trim().replace(/^v/i, "");
+            if (process.env.GITHUB_REF_TYPE === "tag" && /^v?[0-9]+\.[0-9]+/i.test(process.env.GITHUB_REF_NAME || "")) {
+              version = process.env.GITHUB_REF_NAME.trim().replace(/^v/i, "");
+            } else if ((process.env.INPUT_RELEASE_TAG || "").trim()) {
+              version = process.env.INPUT_RELEASE_TAG.trim().replace(/^v/i, "");
+            }
+            const tag = "v" + version;
+            if (pkg.version !== version) {
+              pkg.version = version;
+              fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+            }
+            fs.appendFileSync(process.env.GITHUB_ENV, [
+              `APP_VERSION=${version}`,
+              `RELEASE_TAG=${tag}`,
+              `VITE_APP_VERSION=${version}`,
+              `VITE_GITHUB_REPO=${process.env.GITHUB_REPOSITORY || ""}`,
+            ].join("\n") + "\n");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, [
+              `app_version=${version}`,
+              `release_tag=${tag}`,
+            ].join("\n") + "\n");
+            console.log("Resolved Windows desktop release:", { version, tag, repo: process.env.GITHUB_REPOSITORY });
+          '
+
       - name: Install app dependencies
         run: npm install --legacy-peer-deps
 
@@ -82,13 +174,14 @@ jobs:
         run: npm install --no-save --legacy-peer-deps electron@^35.0.0 electron-builder@^26.0.0 ffmpeg-static@^5.3.0 ffprobe-static@^3.1.0
 
       - name: Build StudyStream frontend, backend & native media binaries
+        shell: bash
         run: |
           npm run build
           npm run build:server
           npm run build:bins
           node -e '
             const fs = require("fs");
-            if (!fs.existsSync("electron/main.cjs") || !fs.existsSync("dist-server/server.cjs")) {
+            if (!fs.existsSync("electron/main.cjs") || !fs.existsSync("electron/desktop-updater.cjs") || !fs.existsSync("dist-server/server.cjs")) {
               throw new Error("Missing required desktop entry bundles before packaging.");
             }
           '
@@ -103,3 +196,52 @@ jobs:
         with:
           name: StudyStream-Windows-EXE
           path: release/*.exe
+
+  publish-desktop-release:
+    name: Publish Desktop Installers to GitHub Releases
+    needs: [build-mac-dmg, build-windows-exe]
+    if: ${{ github.ref_type == 'tag' || inputs.publish_release != false }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download macOS artifacts
+        uses: actions/download-artifact@v5
+        with:
+          name: StudyStream-macOS-DMG
+          path: release-desktop
+
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v5
+        with:
+          name: StudyStream-Windows-EXE
+          path: release-desktop
+
+      - name: Generate desktop SHA-256 checksums & publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_VERSION: ${{ needs.build-mac-dmg.outputs.app_version }}
+          RELEASE_TAG: ${{ needs.build-mac-dmg.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          cd release-desktop
+          sha256sum *.dmg *.exe > SHA256SUMS-Desktop.txt
+          ls -lh
+          cat SHA256SUMS-Desktop.txt
+
+          RELEASE_TITLE="StudyStream ${RELEASE_TAG}"
+          RELEASE_NOTES="### StudyStream Desktop ${RELEASE_TAG} (Windows & macOS)
+
+          - Built automatically by GitHub Actions with built-in remote auto-update support.
+          - **Windows:** Installed StudyStream desktop apps automatically detect this release, download \`StudyStream-Setup-${APP_VERSION}.exe\`, and launch the in-place upgrade.
+          - **macOS (Apple Silicon & Intel):** Installed StudyStream desktop apps automatically detect this release, download the matching \`.dmg\`, and open it so you can drag StudyStream into Applications."
+
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Uploading desktop installers to existing GitHub Release ${RELEASE_TAG}..."
+            gh release upload "$RELEASE_TAG" *.dmg *.exe SHA256SUMS-Desktop.txt --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            echo "Creating GitHub Release ${RELEASE_TAG} with desktop installers..."
+            gh release create "$RELEASE_TAG" *.dmg *.exe SHA256SUMS-Desktop.txt \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "$RELEASE_TITLE" \
+              --notes "$RELEASE_NOTES" \
+              --latest
+          fi

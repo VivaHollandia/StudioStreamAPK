@@ -10,10 +10,12 @@ import { useI18n } from '../lib/i18n';
 import { formatBytes } from '../lib/media-utils';
 import {
   checkForGitHubReleaseUpdate,
-  downloadAndInstallAndroidUpdate,
+  downloadAndInstallAppUpdate,
   getBuiltAppVersion,
   getConfiguredUpdateRepo,
+  getDesktopUpdaterPlatform,
   getInstalledAppVersion,
+  isDesktopUpdaterAvailable,
   isNativeAndroidUpdaterAvailable,
   parseGitHubRepo,
   setConfiguredUpdateRepo,
@@ -28,7 +30,18 @@ interface AndroidUpdatesCardProps {
 
 export function AndroidUpdatesCard({ onNotify }: AndroidUpdatesCardProps) {
   const { t } = useI18n();
-  const nativeUpdater = isNativeAndroidUpdaterAvailable();
+  const nativeAndroidUpdater = isNativeAndroidUpdaterAvailable();
+  const desktopUpdater = isDesktopUpdaterAvailable();
+  const desktopPlatform = getDesktopUpdaterPlatform();
+  const updaterStatusLabel = nativeAndroidUpdater
+    ? 'In-app Android APK installer ready'
+    : desktopUpdater
+      ? desktopPlatform === 'win32'
+        ? 'In-app Windows (.exe) auto-updater ready'
+        : desktopPlatform === 'darwin'
+          ? 'In-app macOS (.dmg) updater ready'
+          : 'In-app Desktop auto-updater ready'
+      : 'GitHub Releases check ready';
   const [installedVersion, setInstalledVersion] = useState<string>(() => getBuiltAppVersion());
   const [repoInput, setRepoInput] = useState<string>(() => getConfiguredUpdateRepo());
   const [checking, setChecking] = useState(false);
@@ -84,18 +97,22 @@ export function AndroidUpdatesCard({ onNotify }: AndroidUpdatesCardProps) {
   }
 
   async function handleInstall() {
-    if (!result?.apkUrl) return;
+    const downloadUrl = result?.assetUrl || result?.apkUrl;
+    if (!downloadUrl) return;
     setError(null);
     setInstalling(true);
     setProgress({
       status: 'downloading',
       progress: 5,
       downloadedBytes: 0,
-      totalBytes: result.apkSize || 0,
+      totalBytes: result?.assetSize || result?.apkSize || 0,
       message: t.updateDownloading,
     });
     try {
-      const res = await downloadAndInstallAndroidUpdate(result.apkUrl, result.apkName);
+      const res = await downloadAndInstallAppUpdate(
+        downloadUrl,
+        result?.assetName || result?.apkName
+      );
       if (res.status === 'permission_required') {
         setInstalling(false);
         setProgress(null);
@@ -112,12 +129,22 @@ export function AndroidUpdatesCard({ onNotify }: AndroidUpdatesCardProps) {
           'Signing key changed. The APK was saved to Downloads — uninstall the current app once, then install the downloaded APK.';
         setError(msg);
         onNotify(msg, 'error');
+      } else if (res.status === 'opened_installer') {
+        setInstalling(false);
+        setProgress(null);
+        onNotify(
+          res.message ||
+            'Opened macOS installer (.dmg). Drag StudyStream into Applications and relaunch.'
+        );
       } else if (res.status === 'browser_download') {
         setInstalling(false);
         setProgress(null);
-        onNotify(`Downloading ${result.apkName || 'StudyStream APK'}...`);
+        onNotify(`Downloading ${result?.assetName || result?.apkName || 'StudyStream installer'}...`);
       } else {
-        onNotify('Opening Android installer...');
+        onNotify(
+          res.message ||
+            (desktopUpdater ? 'Launching desktop installer...' : 'Opening Android installer...')
+        );
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Update download failed.';
@@ -148,9 +175,7 @@ export function AndroidUpdatesCard({ onNotify }: AndroidUpdatesCardProps) {
                 v{installedVersion}
               </span>
               <span className="mx-1.5" aria-hidden="true">·</span>
-              <span>
-                {nativeUpdater ? 'In-app Android APK installer ready' : 'GitHub Releases check ready'}
-              </span>
+              <span>{updaterStatusLabel}</span>
             </p>
           </div>
         </div>
