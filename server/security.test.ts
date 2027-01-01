@@ -1853,6 +1853,8 @@ test('resolveAllowedCorsOrigin permits Capacitor WebView origins and explicit en
   assert.equal(resolveAllowedCorsOrigin('https://evil.example.com', 'https://app.example.com'), null);
   assert.equal(resolveAllowedCorsOrigin(undefined), null);
   assert.equal(isRateLimitExemptRequest({ method: 'GET', path: '/mobile/bundle' }), true);
+  assert.equal(isRateLimitExemptRequest({ method: 'POST', path: '/media/upload/chunk' }), true);
+  assert.equal(isRateLimitExemptRequest({ method: 'POST', path: '/media/upload/init' }), false);
 });
 
 test('resolveMediaBinaryPath prioritizes env override, system PATH, then static fallback', () => {
@@ -2075,44 +2077,45 @@ test('POST /api/media/upload chunked flow assembles bytes and cleans up session'
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        filename: 'chunked_upload_test.mp4',
+        filename: 'android_content_uri_pick',
+        mimeType: 'video/mp4',
         sizeBytes: full.length,
       }),
     });
-    const initJson = (await initRes.json()) as { uploadId?: string; error?: string };
+    const initJson = (await initRes.json()) as {
+      uploadId?: string;
+      chunkSizeBytes?: number;
+      error?: string;
+    };
     assert.equal(initRes.status, 201, `Init failed: ${initJson.error || ''}`);
+    assert.equal(initJson.chunkSizeBytes, 4 * 1024 * 1024);
     assert.ok(initJson.uploadId);
     uploadId = initJson.uploadId!;
 
-    const c0 = await fetch(`${base}/chunk`, {
+    // Upload using query params (no custom headers) just like mobile WebView client
+    const c0 = await fetch(`${base}/chunk?uploadId=${uploadId}&chunkIndex=0`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/octet-stream',
-        'x-upload-id': uploadId,
-        'x-chunk-index': '0',
       },
       body: part1,
     });
     assert.equal(c0.status, 200);
 
     // Retry of chunk 0 should be idempotent
-    const c0Retry = await fetch(`${base}/chunk`, {
+    const c0Retry = await fetch(`${base}/chunk?uploadId=${uploadId}&chunkIndex=0`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/octet-stream',
-        'x-upload-id': uploadId,
-        'x-chunk-index': '0',
       },
       body: part1,
     });
     assert.equal(c0Retry.status, 200);
 
-    const c1 = await fetch(`${base}/chunk`, {
+    const c1 = await fetch(`${base}/chunk?uploadId=${uploadId}&chunkIndex=1`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/octet-stream',
-        'x-upload-id': uploadId,
-        'x-chunk-index': '1',
       },
       body: part2,
     });
@@ -2129,7 +2132,7 @@ test('POST /api/media/upload chunked flow assembles bytes and cleans up session'
       error?: string;
     };
     assert.equal(doneRes.status, 201, `Complete failed: ${doneJson.error || ''}`);
-    assert.ok(doneJson.filename);
+    assert.ok(doneJson.filename?.endsWith('.mp4'), `Expected .mp4 suffix, got ${doneJson.filename}`);
     assert.equal(doneJson.sizeBytes, full.length);
     uploadedFilename = doneJson.filename!;
 

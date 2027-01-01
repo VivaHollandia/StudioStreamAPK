@@ -41,7 +41,10 @@ async function bootstrap() {
       res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, HEAD, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Range');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, Range, X-Upload-Id, X-Chunk-Index'
+      );
       res.setHeader(
         'Access-Control-Expose-Headers',
         'Content-Range, Accept-Ranges, Content-Length, Content-Disposition'

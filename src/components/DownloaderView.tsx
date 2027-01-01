@@ -221,6 +221,7 @@ export function DownloaderView({
   const [cookiesStatus, setCookiesStatus] = useState<YouTubeCookiesStatus | null>(null);
   const [cookiesBusy, setCookiesBusy] = useState(false);
   const [uploadingLocalSplit, setUploadingLocalSplit] = useState(false);
+  const [localUploadPct, setLocalUploadPct] = useState<number | null>(null);
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [showCookiesHelp, setShowCookiesHelp] = useState(false);
   const [splitDownloadProgress, setSplitDownloadProgress] = useState<DownloadProgress | null>(null);
@@ -449,8 +450,10 @@ export function DownloaderView({
     }
     setError(null);
     setUploadingLocalSplit(true);
+    setLocalUploadPct(0);
     try {
-      const uploaded = await api.uploadMedia(file);
+      const uploaded = await api.uploadMedia(file, (info) => setLocalUploadPct(info.percent));
+      setLocalUploadPct(null);
       const res = await api.splitMedia({
         sourceFilename: uploaded.filename,
         mode: 'chapters',
@@ -472,9 +475,12 @@ export function DownloaderView({
         `Uploaded ${file.name} — splitting into ${selectedChapters.length} real MP4 lesson files via FFmpeg.`
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Local video upload or split failed.');
+      const msg = err instanceof Error ? err.message : 'Local video upload or split failed.';
+      setError(msg);
+      onNotify(msg, 'error');
     } finally {
       setUploadingLocalSplit(false);
+      setLocalUploadPct(null);
     }
   }
 
@@ -968,7 +974,9 @@ export function DownloaderView({
                     >
                       <Upload className="w-3.5 h-3.5" aria-hidden="true" />
                       {uploadingLocalSplit
-                        ? 'Uploading & Splitting...'
+                        ? localUploadPct !== null
+                          ? `Uploading ${localUploadPct}%...`
+                          : 'Splitting...'
                         : '2. Upload Local MP4 & Split Now'}
                     </button>
                     <button
@@ -1362,7 +1370,9 @@ export function DownloaderView({
                           >
                             <Upload className="w-3.5 h-3.5" aria-hidden="true" />
                             {uploadingLocalSplit
-                              ? 'Uploading & Splitting...'
+                              ? localUploadPct !== null
+                                ? `Uploading ${localUploadPct}%...`
+                                : 'Splitting...'
                               : 'Upload Local MP4 & Split Now'}
                           </button>
                         </div>

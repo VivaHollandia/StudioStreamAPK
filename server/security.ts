@@ -214,6 +214,9 @@ export function isRateLimitExemptRequest(req: { method: string; path: string }):
       return true;
     }
   }
+  if (method === 'POST' && req.path === '/media/upload/chunk') {
+    return true;
+  }
   return false;
 }
 

@@ -193,7 +193,7 @@ export const api = {
     file: File,
     onProgress?: (info: { percent: number; loadedBytes: number; totalBytes: number }) => void
   ): Promise<{ filename: string; sizeBytes: number; durationSeconds: number; url: string }> => {
-    const CHUNK_THRESHOLD_BYTES = 12 * 1024 * 1024;
+    const CHUNK_THRESHOLD_BYTES = 8 * 1024 * 1024;
     if (file.size <= CHUNK_THRESHOLD_BYTES) {
       onProgress?.({ percent: 10, loadedBytes: 0, totalBytes: file.size });
       const fd = new FormData();
@@ -214,35 +214,57 @@ export const api = {
       totalChunks: number;
     }>('/api/media/upload/init', {
       method: 'POST',
-      body: JSON.stringify({ filename: file.name, sizeBytes: file.size }),
+      body: JSON.stringify({
+        filename: file.name || 'uploaded_media',
+        mimeType: file.type || '',
+        sizeBytes: file.size,
+      }),
     });
 
-    const chunkSize = init.chunkSizeBytes || 8 * 1024 * 1024;
+    const chunkSize = init.chunkSizeBytes || 4 * 1024 * 1024;
     const totalChunks = Math.ceil(file.size / chunkSize);
 
-    for (let i = 0; i < totalChunks; i += 1) {
+    let i = 0;
+    while (i < totalChunks) {
       const start = i * chunkSize;
       const end = Math.min(file.size, start + chunkSize);
       const slice = file.slice(start, end);
       const headers = new Headers({
         'Content-Type': 'application/octet-stream',
-        'X-Upload-Id': init.uploadId,
-        'X-Chunk-Index': String(i),
       });
       if (memoryAuthToken) {
         headers.set('Authorization', `Bearer ${memoryAuthToken}`);
       }
-      const chunkUrl = resolveApiUrl('/api/media/upload/chunk');
+      const chunkUrl = resolveApiUrl(
+        `/api/media/upload/chunk?uploadId=${encodeURIComponent(init.uploadId)}&chunkIndex=${i}`
+      );
 
       let ok = false;
+      let resynced = false;
       let lastErr: Error | null = null;
-      for (let attempt = 0; attempt < 2 && !ok; attempt += 1) {
+      for (let attempt = 0; attempt < 3 && !ok && !resynced; attempt += 1) {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 90_000);
         try {
           const resp = await fetch(chunkUrl, {
             method: 'POST',
             headers,
             body: slice,
+            signal: controller.signal,
           });
+          if (resp.status === 409) {
+            const conflict = (await resp.json().catch(() => ({}))) as { nextIndex?: number };
+            if (
+              typeof conflict.nextIndex === 'number' &&
+              Number.isInteger(conflict.nextIndex) &&
+              conflict.nextIndex >= 0 &&
+              conflict.nextIndex <= totalChunks
+            ) {
+              i = conflict.nextIndex;
+              resynced = true;
+              break;
+            }
+          }
           if (!resp.ok) {
             const errText = await resp.text().catch(() => '');
             let msg = `Chunk upload failed (${resp.status}).`;
@@ -256,15 +278,28 @@ export const api = {
           }
           ok = true;
         } catch (err) {
-          lastErr = err instanceof Error ? err : new Error('Network error during chunk upload.');
-          if (attempt === 0) {
-            await new Promise((r) => setTimeout(r, 600));
+          if (err instanceof Error && err.name === 'AbortError') {
+            lastErr = new Error('Upload timed out while sending a chunk. Check your connection and try again.');
+          } else {
+            lastErr = err instanceof Error ? err : new Error('Network error during chunk upload.');
           }
+          if (attempt < 2) {
+            await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
+          }
+        } finally {
+          clearTimeout(timeoutId);
         }
+      }
+      if (resynced) {
+        const syncedBytes = Math.min(file.size, i * chunkSize);
+        const pct = Math.min(98, Math.round((syncedBytes / file.size) * 98));
+        onProgress?.({ percent: pct, loadedBytes: syncedBytes, totalBytes: file.size });
+        continue;
       }
       if (!ok) {
         throw lastErr || new Error('Upload interrupted. Please try again.');
       }
+      i += 1;
       const pct = Math.min(98, Math.round((end / file.size) * 98));
       onProgress?.({ percent: pct, loadedBytes: end, totalBytes: file.size });
     }

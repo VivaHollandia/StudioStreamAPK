@@ -38,6 +38,13 @@ import type {
   UserSettings,
   YouTubeMetadata,
 } from '../lib/types';
+import {
+  cancelOnPhoneDownload,
+  isNativeAndroidDownloaderAvailable,
+  startOnPhoneDownload,
+  subscribeOnPhoneDownloadProgress,
+  type OnPhoneDownloadProgressEvent,
+} from '../lib/native-android-downloader';
 import { validateMediaUrl } from '../lib/validation';
 import { MediaImage } from './MediaImage';
 
@@ -133,6 +140,11 @@ export function TrimSplitView({
     loadedBytes: number;
     totalBytes: number;
   } | null>(null);
+  const [localUploadError, setLocalUploadError] = useState<string | null>(null);
+  const [onPhoneDownloading, setOnPhoneDownloading] = useState(false);
+  const [onPhoneProgress, setOnPhoneProgress] = useState<OnPhoneDownloadProgressEvent | null>(null);
+  const [onPhoneDoneFolder, setOnPhoneDoneFolder] = useState<string | null>(null);
+  const nativeAndroidReady = isNativeAndroidDownloaderAvailable();
   const [activeTab, setActiveTab] = useState<'trim' | 'split'>('split');
 
   // YouTube source state
@@ -187,6 +199,57 @@ export function TrimSplitView({
   useEffect(() => {
     setPersonalUseConfirmed(settings.complianceAcknowledged);
   }, [settings.complianceAcknowledged]);
+
+  useEffect(() => {
+    if (!nativeAndroidReady) return;
+    return subscribeOnPhoneDownloadProgress((ev) => {
+      setOnPhoneProgress(ev);
+      if (ev.status === 'completed') {
+        setOnPhoneDownloading(false);
+        setOnPhoneDoneFolder(ev.outputFolder || 'Download/StudyStream');
+      } else if (ev.status === 'error' || ev.status === 'cancelled') {
+        setOnPhoneDownloading(false);
+      }
+    });
+  }, [nativeAndroidReady]);
+
+  async function handleOnPhoneDownload() {
+    const clean = ytUrl.trim();
+    const check = validateMediaUrl(clean);
+    if (!check.valid) {
+      const msg = check.error || 'Paste a valid public video URL first.';
+      setError(msg);
+      onNotify(msg, 'error');
+      return;
+    }
+    setError(null);
+    setOnPhoneDoneFolder(null);
+    setOnPhoneDownloading(true);
+    setOnPhoneProgress({
+      processId: '',
+      status: 'initializing',
+      progress: 0,
+      line: 'Starting on-phone download (no cookies required)...',
+    });
+    try {
+      const res = await startOnPhoneDownload({
+        url: clean,
+        mode: ytSplitFormat === 'audio' ? 'audio' : 'video',
+        quality: '720p',
+        audioCodec: 'mp3',
+      });
+      setOnPhoneDoneFolder(res.outputFolder || 'Download/StudyStream');
+      onNotify(
+        `Saved ${res.fileCount} file(s) directly to ${res.outputFolder || 'Download/StudyStream'} without cookies.`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'On-phone download failed.';
+      setError(msg);
+      onNotify(msg, 'error');
+    } finally {
+      setOnPhoneDownloading(false);
+    }
+  }
 
   // Apply transferred course from DownloaderView
   useEffect(() => {
@@ -634,6 +697,70 @@ export function TrimSplitView({
               </div>
             )}
 
+            {nativeAndroidReady && (
+              <div className="p-3.5 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/70 space-y-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                      Android On-Phone Download (No Cookies Needed)
+                    </p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                      Downloads directly using your phone&apos;s own connection instead of the cloud
+                      server, so YouTube won&apos;t ask for cookies.txt.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {onPhoneDownloading ? (
+                      <button
+                        type="button"
+                        onClick={() => void cancelOnPhoneDownload(onPhoneProgress?.processId)}
+                        className="px-3.5 py-2 text-xs font-semibold rounded-xl border border-red-300 dark:border-red-700 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 whitespace-nowrap cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void handleOnPhoneDownload()}
+                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 whitespace-nowrap cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                        Download {ytSplitFormat === 'audio' ? 'MP3' : 'Video'} on Phone
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {onPhoneDownloading && (
+                  <div className="space-y-1">
+                    <div className="h-2 rounded-full bg-emerald-200/70 dark:bg-emerald-900/50 overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-600 transition-all duration-200"
+                        style={{
+                          width: `${Math.min(100, Math.max(2, Math.round(onPhoneProgress?.progress || 0)))}%`,
+                        }}
+                      />
+                    </div>
+                    <p className="text-[11px] font-mono text-slate-600 dark:text-slate-300 truncate">
+                      {Math.round(onPhoneProgress?.progress || 0)}% ·{' '}
+                      {onPhoneProgress?.line || 'Downloading on phone...'}
+                    </p>
+                  </div>
+                )}
+                {onPhoneDoneFolder && !onPhoneDownloading && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-800 dark:text-emerald-200">
+                    <span>Saved to {onPhoneDoneFolder}.</span>
+                    <button
+                      type="button"
+                      onClick={() => setSourceType('local')}
+                      className="font-semibold underline underline-offset-2 cursor-pointer"
+                    >
+                      Switch to Local File to upload &amp; split
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs">
               <div className="flex items-center gap-2 text-slate-600 dark:text-slate-400">
                 <ShieldCheck
@@ -721,7 +848,7 @@ export function TrimSplitView({
                 </span>
                 <input
                   type="file"
-                  accept="video/*,audio/*"
+                  accept="video/*,audio/*,.mkv,.webm,.flac,.ogg,.opus"
                   className="sr-only"
                   disabled={uploadingLocal}
                   onChange={async (e) => {
@@ -729,6 +856,7 @@ export function TrimSplitView({
                     if (!file) return;
                     setUploadingLocal(true);
                     setUploadProgress({ percent: 0, loadedBytes: 0, totalBytes: file.size });
+                    setLocalUploadError(null);
                     setError(null);
                     setTrackScanSummary(null);
                     try {
@@ -740,6 +868,7 @@ export function TrimSplitView({
                       onNotify(`Uploaded "${uploaded.filename}" — ready to split via FFmpeg.`);
                     } catch (err) {
                       const msg = err instanceof Error ? err.message : 'Upload failed.';
+                      setLocalUploadError(msg);
                       setError(msg);
                       onNotify(msg, 'error');
                     } finally {
@@ -765,9 +894,19 @@ export function TrimSplitView({
                   </p>
                 </div>
               )}
+              {localUploadError && !uploadingLocal && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 p-2.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{localUploadError}</span>
+                </div>
+              )}
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Upload any local course video (up to 1 GB, chunked for large files on mobile) to
-                split it into real full-length lessons using your detected or pasted chapters below.
+                Upload any local course video (up to 1 GB, 4 MB chunks for reliable mobile uploads)
+                to split it into real full-length lessons using your detected or pasted chapters
+                below.
               </p>
             </div>
 

@@ -260,7 +260,7 @@ async function ensureJobZipArchive(jobId: string): Promise<{
 }
 
 const MAX_UPLOAD_BYTES = (Number(process.env.MAX_UPLOAD_MB) || 1024) * 1024 * 1024;
-const UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024; // 8 MB chunks stay well under Cloud Run's 32 MB HTTP/1.1 limit
+const UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024; // 4 MB chunks upload smoothly on mobile cellular/Wi-Fi & stay well under Cloud Run's 32 MB limit
 const CHUNK_UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 const SAFE_UPLOAD_ID_RE = /^[a-f0-9]{24,48}$/;
 const ALLOWED_UPLOAD_EXTS = new Set([
@@ -276,22 +276,49 @@ const ALLOWED_UPLOAD_EXTS = new Set([
   '.ogg',
   '.opus',
 ]);
+const MIME_TO_UPLOAD_EXT: Record<string, string> = {
+  'video/mp4': '.mp4',
+  'video/x-matroska': '.mkv',
+  'video/mkv': '.mkv',
+  'video/quicktime': '.mov',
+  'video/webm': '.webm',
+  'video/x-msvideo': '.avi',
+  'video/avi': '.avi',
+  'audio/mpeg': '.mp3',
+  'audio/mp3': '.mp3',
+  'audio/wav': '.wav',
+  'audio/x-wav': '.wav',
+  'audio/flac': '.flac',
+  'audio/mp4': '.m4a',
+  'audio/x-m4a': '.m4a',
+  'audio/ogg': '.ogg',
+  'audio/opus': '.opus',
+  'audio/webm': '.webm',
+};
+
+function resolveUploadExtension(rawFilename: string, mimeType?: string): string | null {
+  const ext = path.extname(rawFilename || '').toLowerCase();
+  if (ALLOWED_UPLOAD_EXTS.has(ext)) return ext;
+  const cleanMime = String(mimeType || '').split(';')[0].trim().toLowerCase();
+  if (cleanMime && MIME_TO_UPLOAD_EXT[cleanMime]) {
+    return MIME_TO_UPLOAD_EXT[cleanMime];
+  }
+  return null;
+}
 
 const upload = multer({
   storage: multer.diskStorage({
     destination: (_req, _file, cb) => cb(null, MEDIA_DIR),
     filename: (_req, file, cb) => {
-      const parsed = path.parse(file.originalname);
-      const ext = parsed.ext.toLowerCase();
-      const safeExt = ALLOWED_UPLOAD_EXTS.has(ext) ? ext : '.mp4';
+      const parsed = path.parse(file.originalname || 'uploaded_media');
+      const safeExt = resolveUploadExtension(file.originalname, file.mimetype) || '.mp4';
       const base = sanitizeFilename(parsed.name, 'uploaded_media');
       cb(null, `${base}_${Date.now().toString(36)}${safeExt}`);
     },
   }),
   limits: { fileSize: MAX_UPLOAD_BYTES },
   fileFilter: (_req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase();
-    if (!ALLOWED_UPLOAD_EXTS.has(ext)) {
+    if (!resolveUploadExtension(file.originalname, file.mimetype)) {
       cb(new Error('Unsupported media format. Upload MP4, MKV, MOV, WEBM, AVI, MP3, WAV, FLAC, M4A, OGG, or OPUS.'));
       return;
     }
@@ -897,8 +924,9 @@ export function createApiRouter(): express.Router {
   // Chunked upload for large 300 MB–1 GB+ mobile/cloud videos (bypasses Cloud Run 32 MB body cap)
   router.post('/media/upload/init', (req, res) => {
     const rawName = String(req.body?.filename || '').trim();
+    const mimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType : '';
     const totalSize = Number(req.body?.sizeBytes || 0);
-    if (!rawName || !Number.isFinite(totalSize) || totalSize <= 0) {
+    if (!Number.isFinite(totalSize) || totalSize <= 0) {
       res.status(400).json({ error: 'Invalid upload metadata.' });
       return;
     }
@@ -907,14 +935,14 @@ export function createApiRouter(): express.Router {
       res.status(413).json({ error: `File exceeds the ${limitMb} MB upload limit.` });
       return;
     }
-    const parsed = path.parse(rawName);
-    const ext = parsed.ext.toLowerCase();
-    if (!ALLOWED_UPLOAD_EXTS.has(ext)) {
+    const ext = resolveUploadExtension(rawName, mimeType);
+    if (!ext) {
       res.status(400).json({
         error: 'Unsupported media format. Upload MP4, MKV, MOV, WEBM, AVI, MP3, WAV, FLAC, M4A, OGG, or OPUS.',
       });
       return;
     }
+    const parsed = path.parse(rawName || `uploaded_media${ext}`);
     const safeBase = sanitizeFilename(parsed.name, 'uploaded_media');
     const finalFilename = `${safeBase}_${Date.now().toString(36)}${ext}`;
     const uploadId = crypto.randomBytes(16).toString('hex');
@@ -947,12 +975,22 @@ export function createApiRouter(): express.Router {
 
   router.post(
     '/media/upload/chunk',
-    express.raw({ type: 'application/octet-stream', limit: '16mb' }),
+    express.raw({
+      type: (req) => {
+        const ct = String(req.headers['content-type'] || '').toLowerCase();
+        return !ct || ct.includes('octet-stream') || ct.startsWith('video/') || ct.startsWith('audio/');
+      },
+      limit: '16mb',
+    }),
     (req, res) => {
-      const uploadId = String(req.headers['x-upload-id'] || '').trim();
-      const chunkIndex = Number(req.headers['x-chunk-index']);
+      const queryUploadId = typeof req.query.uploadId === 'string' ? req.query.uploadId : '';
+      const queryChunkIndex =
+        typeof req.query.chunkIndex === 'string' ? req.query.chunkIndex : '';
+      const uploadId = String(queryUploadId || req.headers['x-upload-id'] || '').trim();
+      const rawIndex = queryChunkIndex !== '' ? queryChunkIndex : req.headers['x-chunk-index'];
+      const chunkIndex = Number(rawIndex);
       if (!SAFE_UPLOAD_ID_RE.test(uploadId) || !Number.isInteger(chunkIndex) || chunkIndex < 0) {
-        res.status(400).json({ error: 'Invalid upload chunk headers.' });
+        res.status(400).json({ error: 'Invalid upload chunk parameters.' });
         return;
       }
       const sessionDir = path.join(CHUNK_UPLOADS_DIR, uploadId);

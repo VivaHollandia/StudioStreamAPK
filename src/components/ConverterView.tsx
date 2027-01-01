@@ -5,6 +5,7 @@ import {
   FileAudio,
   FileSpreadsheet,
   Layers,
+  Loader2,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -92,6 +93,11 @@ export function ConverterView({
   });
 
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{
+    percent: number;
+    loadedBytes: number;
+    totalBytes: number;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [deletingFile, setDeletingFile] = useState<string | null>(null);
   const [deletingJobId, setDeletingJobId] = useState<string | null>(null);
@@ -180,17 +186,21 @@ export function ConverterView({
     if (!file) return;
     setError(null);
     setUploading(true);
+    setUploadProgress({ percent: 0, loadedBytes: 0, totalBytes: file.size });
     try {
-      const uploaded = await api.uploadMedia(file);
+      const uploaded = await api.uploadMedia(file, (info) => setUploadProgress(info));
       onRefreshFiles();
       setSelectedFiles((prev) =>
         mode === 'mp4-to-mp3' ? [uploaded.filename] : [...prev, uploaded.filename]
       );
       onNotify(`Uploaded ${uploaded.filename}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Upload failed.');
+      const msg = err instanceof Error ? err.message : 'Upload failed.';
+      setError(msg);
+      onNotify(msg, 'error');
     } finally {
       setUploading(false);
+      setUploadProgress(null);
       e.target.value = '';
     }
   }
@@ -334,16 +344,40 @@ export function ConverterView({
               </p>
             </div>
             <label className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0">
-              <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-              {uploading ? 'Uploading...' : 'Upload File'}
+              {uploading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" aria-hidden="true" />
+              ) : (
+                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              {uploading
+                ? uploadProgress
+                  ? `${uploadProgress.percent}%`
+                  : 'Uploading...'
+                : 'Upload File'}
               <input
                 type="file"
                 accept="video/*,audio/*,.mkv,.webm,.flac,.ogg,.opus"
                 onChange={handleFileUpload}
+                disabled={uploading}
                 className="sr-only"
               />
             </label>
           </div>
+          {uploading && uploadProgress && (
+            <div className="space-y-1">
+              <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-blue-600 transition-all duration-200"
+                  style={{ width: `${Math.min(100, Math.max(0, uploadProgress.percent))}%` }}
+                />
+              </div>
+              <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                Uploading in chunks · {uploadProgress.percent}% (
+                {formatBytes(uploadProgress.loadedBytes)} /{' '}
+                {formatBytes(uploadProgress.totalBytes)})
+              </p>
+            </div>
+          )}
 
           {mediaFiles.length === 0 ? (
             <div className="py-10 text-center border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">

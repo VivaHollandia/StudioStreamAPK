@@ -203,7 +203,14 @@ export function QueueHistoryView({
   async function handleLocalVideoUploadAndSplit(file: File, targetJob: MediaJob) {
     setBusyJobId(targetJob.id);
     try {
-      const uploaded = await api.uploadMedia(file);
+      let lastBucket = -1;
+      const uploaded = await api.uploadMedia(file, (info) => {
+        const bucket = Math.floor(info.percent / 25);
+        if (bucket > lastBucket && info.percent > 0 && info.percent < 100) {
+          lastBucket = bucket;
+          onNotify(`Uploading ${file.name}… ${info.percent}%`);
+        }
+      });
       const rawChapters = Array.isArray(targetJob.payload?.chapters)
         ? (targetJob.payload.chapters as Array<{
             title: string;

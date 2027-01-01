@@ -143265,6 +143265,9 @@ function isRateLimitExemptRequest(req) {
       return true;
     }
   }
+  if (method === "POST" && req.path === "/media/upload/chunk") {
+    return true;
+  }
   return false;
 }
 function createRateLimiter(options) {
@@ -151539,7 +151542,7 @@ async function ensureJobZipArchive(jobId) {
   }
 }
 var MAX_UPLOAD_BYTES = (Number(process.env.MAX_UPLOAD_MB) || 1024) * 1024 * 1024;
-var UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
+var UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024;
 var CHUNK_UPLOADS_DIR = import_node_path8.default.join(DATA_DIR, "uploads");
 var SAFE_UPLOAD_ID_RE = /^[a-f0-9]{24,48}$/;
 var ALLOWED_UPLOAD_EXTS = /* @__PURE__ */ new Set([
@@ -151555,21 +151558,47 @@ var ALLOWED_UPLOAD_EXTS = /* @__PURE__ */ new Set([
   ".ogg",
   ".opus"
 ]);
+var MIME_TO_UPLOAD_EXT = {
+  "video/mp4": ".mp4",
+  "video/x-matroska": ".mkv",
+  "video/mkv": ".mkv",
+  "video/quicktime": ".mov",
+  "video/webm": ".webm",
+  "video/x-msvideo": ".avi",
+  "video/avi": ".avi",
+  "audio/mpeg": ".mp3",
+  "audio/mp3": ".mp3",
+  "audio/wav": ".wav",
+  "audio/x-wav": ".wav",
+  "audio/flac": ".flac",
+  "audio/mp4": ".m4a",
+  "audio/x-m4a": ".m4a",
+  "audio/ogg": ".ogg",
+  "audio/opus": ".opus",
+  "audio/webm": ".webm"
+};
+function resolveUploadExtension(rawFilename, mimeType) {
+  const ext = import_node_path8.default.extname(rawFilename || "").toLowerCase();
+  if (ALLOWED_UPLOAD_EXTS.has(ext)) return ext;
+  const cleanMime = String(mimeType || "").split(";")[0].trim().toLowerCase();
+  if (cleanMime && MIME_TO_UPLOAD_EXT[cleanMime]) {
+    return MIME_TO_UPLOAD_EXT[cleanMime];
+  }
+  return null;
+}
 var upload = (0, import_multer.default)({
   storage: import_multer.default.diskStorage({
     destination: (_req, _file2, cb2) => cb2(null, MEDIA_DIR),
     filename: (_req, file2, cb2) => {
-      const parsed = import_node_path8.default.parse(file2.originalname);
-      const ext = parsed.ext.toLowerCase();
-      const safeExt = ALLOWED_UPLOAD_EXTS.has(ext) ? ext : ".mp4";
+      const parsed = import_node_path8.default.parse(file2.originalname || "uploaded_media");
+      const safeExt = resolveUploadExtension(file2.originalname, file2.mimetype) || ".mp4";
       const base = sanitizeFilename(parsed.name, "uploaded_media");
       cb2(null, `${base}_${Date.now().toString(36)}${safeExt}`);
     }
   }),
   limits: { fileSize: MAX_UPLOAD_BYTES },
   fileFilter: (_req, file2, cb2) => {
-    const ext = import_node_path8.default.extname(file2.originalname).toLowerCase();
-    if (!ALLOWED_UPLOAD_EXTS.has(ext)) {
+    if (!resolveUploadExtension(file2.originalname, file2.mimetype)) {
       cb2(new Error("Unsupported media format. Upload MP4, MKV, MOV, WEBM, AVI, MP3, WAV, FLAC, M4A, OGG, or OPUS."));
       return;
     }
@@ -152106,8 +152135,9 @@ function createApiRouter() {
   });
   router.post("/media/upload/init", (req, res) => {
     const rawName = String(req.body?.filename || "").trim();
+    const mimeType = typeof req.body?.mimeType === "string" ? req.body.mimeType : "";
     const totalSize = Number(req.body?.sizeBytes || 0);
-    if (!rawName || !Number.isFinite(totalSize) || totalSize <= 0) {
+    if (!Number.isFinite(totalSize) || totalSize <= 0) {
       res.status(400).json({ error: "Invalid upload metadata." });
       return;
     }
@@ -152116,14 +152146,14 @@ function createApiRouter() {
       res.status(413).json({ error: `File exceeds the ${limitMb} MB upload limit.` });
       return;
     }
-    const parsed = import_node_path8.default.parse(rawName);
-    const ext = parsed.ext.toLowerCase();
-    if (!ALLOWED_UPLOAD_EXTS.has(ext)) {
+    const ext = resolveUploadExtension(rawName, mimeType);
+    if (!ext) {
       res.status(400).json({
         error: "Unsupported media format. Upload MP4, MKV, MOV, WEBM, AVI, MP3, WAV, FLAC, M4A, OGG, or OPUS."
       });
       return;
     }
+    const parsed = import_node_path8.default.parse(rawName || `uploaded_media${ext}`);
     const safeBase = sanitizeFilename(parsed.name, "uploaded_media");
     const finalFilename = `${safeBase}_${Date.now().toString(36)}${ext}`;
     const uploadId = import_node_crypto3.default.randomBytes(16).toString("hex");
@@ -152153,12 +152183,21 @@ function createApiRouter() {
   });
   router.post(
     "/media/upload/chunk",
-    import_express.default.raw({ type: "application/octet-stream", limit: "16mb" }),
+    import_express.default.raw({
+      type: (req) => {
+        const ct2 = String(req.headers["content-type"] || "").toLowerCase();
+        return !ct2 || ct2.includes("octet-stream") || ct2.startsWith("video/") || ct2.startsWith("audio/");
+      },
+      limit: "16mb"
+    }),
     (req, res) => {
-      const uploadId = String(req.headers["x-upload-id"] || "").trim();
-      const chunkIndex = Number(req.headers["x-chunk-index"]);
+      const queryUploadId = typeof req.query.uploadId === "string" ? req.query.uploadId : "";
+      const queryChunkIndex = typeof req.query.chunkIndex === "string" ? req.query.chunkIndex : "";
+      const uploadId = String(queryUploadId || req.headers["x-upload-id"] || "").trim();
+      const rawIndex = queryChunkIndex !== "" ? queryChunkIndex : req.headers["x-chunk-index"];
+      const chunkIndex = Number(rawIndex);
       if (!SAFE_UPLOAD_ID_RE.test(uploadId) || !Number.isInteger(chunkIndex) || chunkIndex < 0) {
-        res.status(400).json({ error: "Invalid upload chunk headers." });
+        res.status(400).json({ error: "Invalid upload chunk parameters." });
         return;
       }
       const sessionDir = import_node_path8.default.join(CHUNK_UPLOADS_DIR, uploadId);
@@ -152758,7 +152797,10 @@ async function bootstrap() {
       res.setHeader("Access-Control-Allow-Origin", allowedOrigin);
       res.setHeader("Vary", "Origin");
       res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, HEAD, OPTIONS");
-      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, Range");
+      res.setHeader(
+        "Access-Control-Allow-Headers",
+        "Content-Type, Authorization, Range, X-Upload-Id, X-Chunk-Index"
+      );
       res.setHeader(
         "Access-Control-Expose-Headers",
         "Content-Range, Accept-Ranges, Content-Length, Content-Disposition"
