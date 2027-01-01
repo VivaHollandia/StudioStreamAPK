@@ -13,6 +13,7 @@ import {
   downloadAndInstallAppUpdate,
   getBuiltAppVersion,
   getConfiguredUpdateRepo,
+  getDefaultGitHubRepo,
   getDesktopUpdaterPlatform,
   getInstalledAppVersion,
   isDesktopUpdaterAvailable,
@@ -42,6 +43,13 @@ export function AndroidUpdatesCard({ onNotify }: AndroidUpdatesCardProps) {
           ? 'In-app macOS (.dmg) updater ready'
           : 'In-app Desktop auto-updater ready'
       : 'GitHub Releases check ready';
+  const updaterDescription = desktopUpdater
+    ? desktopPlatform === 'win32'
+      ? 'StudyStream checks your GitHub Releases for new Windows (.exe) builds and downloads & launches upgrades directly on your PC.'
+      : desktopPlatform === 'darwin'
+        ? 'StudyStream checks your GitHub Releases for new macOS (.dmg) builds and downloads & opens the installer directly on your Mac.'
+        : 'StudyStream checks your GitHub Releases for new desktop builds and downloads updates directly on your computer.'
+    : t.updateSectionDesc;
   const [installedVersion, setInstalledVersion] = useState<string>(() => getBuiltAppVersion());
   const [repoInput, setRepoInput] = useState<string>(() => getConfiguredUpdateRepo());
   const [checking, setChecking] = useState(false);
@@ -63,9 +71,10 @@ export function AndroidUpdatesCard({ onNotify }: AndroidUpdatesCardProps) {
   }, []);
 
   async function handleCheck() {
-    const parsed = parseGitHubRepo(repoInput);
+    const candidate = repoInput.trim() || getDefaultGitHubRepo();
+    const parsed = parseGitHubRepo(candidate);
     if (!parsed) {
-      setError('Enter your GitHub repository as owner/repo (for example: username/studystream).');
+      setError('Enter your GitHub repository as owner/repo (for example: VivaHollandia/StudioStreamAPK).');
       return;
     }
     setConfiguredUpdateRepo(parsed);
@@ -83,7 +92,11 @@ export function AndroidUpdatesCard({ onNotify }: AndroidUpdatesCardProps) {
         setError(msg);
         onNotify(msg, 'error');
       } else if (check.noReleasesYet) {
-        onNotify('No GitHub Releases published yet. Run the Android APK workflow to publish your first release.');
+        onNotify(
+          desktopUpdater
+            ? 'No GitHub Releases published yet. Run the Desktop (.dmg & .exe) workflow to publish your first release.'
+            : 'No GitHub Releases published yet. Run the Android APK workflow to publish your first release.'
+        );
       } else {
         onNotify(t.updateUpToDate);
       }
@@ -167,7 +180,7 @@ export function AndroidUpdatesCard({ onNotify }: AndroidUpdatesCardProps) {
               {t.updateSectionTitle}
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
-              {t.updateSectionDesc}
+              {updaterDescription}
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               <span>Installed version</span>{' '}
@@ -215,7 +228,7 @@ export function AndroidUpdatesCard({ onNotify }: AndroidUpdatesCardProps) {
               setRepoInput(parsed);
             }
           }}
-          placeholder="owner/repository (auto-filled by GitHub Actions)"
+          placeholder="VivaHollandia/StudioStreamAPK"
           className="w-full sm:max-w-sm px-3.5 py-2 text-xs font-mono rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
         />
       </div>

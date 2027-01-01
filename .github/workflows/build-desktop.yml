@@ -12,7 +12,7 @@ on:
         type: boolean
         default: true
       release_tag:
-        description: 'Optional release tag (e.g. v1.1.4). Leave blank to auto-use package.json version.'
+        description: 'Optional release tag (e.g. v1.1.5). Leave blank to auto-use package.json version.'
         required: false
         type: string
         default: ''
@@ -62,7 +62,7 @@ jobs:
               `APP_VERSION=${version}`,
               `RELEASE_TAG=${tag}`,
               `VITE_APP_VERSION=${version}`,
-              `VITE_GITHUB_REPO=${process.env.GITHUB_REPOSITORY || ""}`,
+              `VITE_GITHUB_REPO=${process.env.GITHUB_REPOSITORY || "VivaHollandia/StudioStreamAPK"}`,
             ].join("\n") + "\n");
             fs.appendFileSync(process.env.GITHUB_OUTPUT, [
               `app_version=${version}`,
@@ -91,7 +91,7 @@ jobs:
 
       - name: Package macOS .dmg installers (Apple Silicon + Intel)
         run: |
-          npx electron-builder --mac dir --config electron-builder.yml --arm64 --x64
+          npx electron-builder --mac dir --config electron-builder.yml --arm64 --x64 --publish never
           for app_path in release/mac*/StudyStream.app; do
             if [ -d "$app_path" ]; then
               arch_dir="$(basename "$(dirname "$app_path")")"
@@ -158,7 +158,7 @@ jobs:
               `APP_VERSION=${version}`,
               `RELEASE_TAG=${tag}`,
               `VITE_APP_VERSION=${version}`,
-              `VITE_GITHUB_REPO=${process.env.GITHUB_REPOSITORY || ""}`,
+              `VITE_GITHUB_REPO=${process.env.GITHUB_REPOSITORY || "VivaHollandia/StudioStreamAPK"}`,
             ].join("\n") + "\n");
             fs.appendFileSync(process.env.GITHUB_OUTPUT, [
               `app_version=${version}`,
@@ -189,13 +189,15 @@ jobs:
       - name: Package Windows .exe installers (Setup + Portable)
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --win nsis portable --config electron-builder.yml --x64
+        run: npx electron-builder --win nsis portable --config electron-builder.yml --x64 --publish never
 
       - name: Upload Windows .exe artifacts
         uses: actions/upload-artifact@v6
         with:
           name: StudyStream-Windows-EXE
-          path: release/*.exe
+          path: |
+            release/*.exe
+            !release/*__uninstaller*.exe
 
   publish-desktop-release:
     name: Publish Desktop Installers to GitHub Releases

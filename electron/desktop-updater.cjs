@@ -6,6 +6,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 
 const VALID_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const DEFAULT_GITHUB_REPO = 'VivaHollandia/StudioStreamAPK';
 const MAX_REDIRECTS = 5;
 
 function parseGitHubRepo(raw) {
@@ -186,7 +187,7 @@ async function checkForDesktopGitHubUpdate({
   isPortable = false,
   fetchJsonImpl = fetchJson,
 }) {
-  const parsedRepo = parseGitHubRepo(repo);
+  const parsedRepo = parseGitHubRepo(repo || DEFAULT_GITHUB_REPO);
   if (!parsedRepo) {
     throw new Error('Enter your GitHub repository as owner/repo.');
   }
@@ -441,6 +442,7 @@ async function launchDownloadedDesktopInstaller({
 }
 
 module.exports = {
+  DEFAULT_GITHUB_REPO,
   parseGitHubRepo,
   normalizeVersion,
   compareVersions,

@@ -106,7 +106,8 @@ interface DesktopUpdaterBridge {
 }
 
 const REPO_STORAGE_KEY = 'studystream_github_releases_repo';
-const FALLBACK_APP_VERSION = '1.1.4';
+const DEFAULT_GITHUB_REPO = 'VivaHollandia/StudioStreamAPK';
+const FALLBACK_APP_VERSION = '1.1.5';
 const VALID_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 export function parseGitHubRepo(raw?: string | null): string | null {
@@ -184,7 +185,7 @@ export function getDefaultGitHubRepo(): string {
     typeof import.meta !== 'undefined' && import.meta.env?.VITE_GITHUB_REPO
       ? parseGitHubRepo(String(import.meta.env.VITE_GITHUB_REPO))
       : null;
-  return envRepo || '';
+  return envRepo || DEFAULT_GITHUB_REPO;
 }
 
 export function getConfiguredUpdateRepo(): string {

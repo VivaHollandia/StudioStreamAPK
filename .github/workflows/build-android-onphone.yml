@@ -88,7 +88,7 @@ jobs:
               `STUDYSTREAM_VERSION_NAME=${version}`,
               `STUDYSTREAM_VERSION_CODE=${versionCode}`,
               `VITE_APP_VERSION=${version}`,
-              `VITE_GITHUB_REPO=${process.env.GITHUB_REPOSITORY || ""}`,
+              `VITE_GITHUB_REPO=${process.env.GITHUB_REPOSITORY || "VivaHollandia/StudioStreamAPK"}`,
             ].join("\n") + "\n";
             fs.appendFileSync(process.env.GITHUB_ENV, envOut);
             console.log("Resolved release:", { version, tag, versionCode, repo: process.env.GITHUB_REPOSITORY });

@@ -386,6 +386,8 @@ test('native-android-updater validates GitHub repos/APK URLs, compares versions,
     checkForGitHubReleaseUpdate,
     compareVersions,
     downloadAndInstallAndroidUpdate,
+    getConfiguredUpdateRepo,
+    getDefaultGitHubRepo,
     getInstalledAppVersion,
     isAllowedGitHubApkUrl,
     isNativeAndroidUpdaterAvailable,
@@ -393,7 +395,10 @@ test('native-android-updater validates GitHub repos/APK URLs, compares versions,
     subscribeUpdateProgress,
   } = await import('./native-android-updater.ts');
 
+  assert.equal(getDefaultGitHubRepo(), 'VivaHollandia/StudioStreamAPK');
+  assert.equal(getConfiguredUpdateRepo(), 'VivaHollandia/StudioStreamAPK');
   assert.equal(parseGitHubRepo('octocat/studystream'), 'octocat/studystream');
+  assert.equal(parseGitHubRepo('https://github.com/VivaHollandia/StudioStreamAPK/'), 'VivaHollandia/StudioStreamAPK');
   assert.equal(parseGitHubRepo('https://github.com/octocat/studystream.git'), 'octocat/studystream');
   assert.equal(parseGitHubRepo('https://evil.com/octocat/studystream'), null);
   assert.equal(parseGitHubRepo('invalid-repo'), null);
