@@ -6,6 +6,7 @@ import express from 'express';
 import { seedInitialData } from './server/db';
 import { ensureSampleDocumentAssets, warmDocCapabilitiesAsync } from './server/document-engine';
 import {
+  ensureFfmpegInstalled,
   ensureSampleMediaAssets,
   ensureYtDlpInstalled,
   warmBinaryStatusAsync,
@@ -54,6 +55,11 @@ async function bootstrap() {
   });
 
   app.use('/api', createApiRouter());
+  app.use('/api', (_req, res) => {
+    res.status(404).json({
+      error: 'API route not found on this StudyStream server version.',
+    });
+  });
 
   const httpServer = http.createServer(app);
   httpServer.requestTimeout = 900_000;
@@ -105,6 +111,9 @@ async function bootstrap() {
           }),
           ensureYtDlpInstalled().catch((err) => {
             console.warn('yt-dlp initialization skipped:', err);
+          }),
+          ensureFfmpegInstalled().catch((err) => {
+            console.warn('ffmpeg initialization skipped:', err);
           }),
         ]);
       }, 1200);

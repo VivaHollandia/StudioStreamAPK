@@ -686,6 +686,32 @@ test('electron/desktop-updater.cjs picks matching Windows (.exe) and macOS (.dmg
   });
   assert.equal(privateCheck.repoNotAccessible, true);
   assert.equal(privateCheck.updateAvailable, false);
+
+  // HTTP 403 rate-limit fallback via github.com/releases/latest + expanded_assets
+  const fallbackCheck = await desktopUpdater.checkForDesktopGitHubUpdate({
+    repo: 'VivaHollandia/StudioStreamAPK',
+    currentVersion: '1.1.4',
+    platform: 'darwin',
+    arch: 'arm64',
+    fetchJsonImpl: async () => ({ status: 403, json: { message: 'API rate limit exceeded' } }),
+    fetchTextImpl: async (url: string) => {
+      if (url.endsWith('/releases/latest')) {
+        return {
+          status: 302,
+          location: 'https://github.com/VivaHollandia/StudioStreamAPK/releases/tag/v1.1.5',
+          text: '',
+        };
+      }
+      return {
+        status: 200,
+        location: '',
+        text: '<a href="/VivaHollandia/StudioStreamAPK/releases/download/v1.1.5/StudyStream-1.1.5-arm64.dmg">dmg</a><a href="/VivaHollandia/StudioStreamAPK/releases/download/v1.1.5/StudyStream-Setup-1.1.5.exe">exe</a>',
+      };
+    },
+  });
+  assert.equal(fallbackCheck.updateAvailable, true);
+  assert.equal(fallbackCheck.latestVersion, '1.1.5');
+  assert.equal(fallbackCheck.assetName, 'StudyStream-1.1.5-arm64.dmg');
 });
 
 test('desktop updater bridge integrates cleanly with renderer update checker, progress stream, and installer trigger', async () => {

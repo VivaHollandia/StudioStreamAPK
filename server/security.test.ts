@@ -2048,3 +2048,105 @@ test('POST /api/media/detect-tracks completes without premature req.on(close) ab
   }
 });
 
+test('POST /api/media/upload chunked flow assembles bytes and cleans up session', async () => {
+  const express = (await import('express')).default;
+  const http = await import('node:http');
+  const { createApiRouter } = await import('./routes.ts');
+  const { DATA_DIR, MEDIA_DIR } = await import('./db.ts');
+
+  let server: ReturnType<typeof http.createServer> | null = null;
+  let uploadedFilename: string | null = null;
+  let uploadId: string | null = null;
+
+  try {
+    const app = express();
+    app.use(express.json());
+    app.use('/api', createApiRouter());
+    server = http.createServer(app);
+    await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', () => resolve()));
+    const addr = server.address() as { port: number };
+    const base = `http://127.0.0.1:${addr.port}/api/media/upload`;
+
+    const part1 = Buffer.from('chunk-one-bytes-');
+    const part2 = Buffer.from('chunk-two-bytes!');
+    const full = Buffer.concat([part1, part2]);
+
+    const initRes = await fetch(`${base}/init`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        filename: 'chunked_upload_test.mp4',
+        sizeBytes: full.length,
+      }),
+    });
+    const initJson = (await initRes.json()) as { uploadId?: string; error?: string };
+    assert.equal(initRes.status, 201, `Init failed: ${initJson.error || ''}`);
+    assert.ok(initJson.uploadId);
+    uploadId = initJson.uploadId!;
+
+    const c0 = await fetch(`${base}/chunk`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'x-upload-id': uploadId,
+        'x-chunk-index': '0',
+      },
+      body: part1,
+    });
+    assert.equal(c0.status, 200);
+
+    // Retry of chunk 0 should be idempotent
+    const c0Retry = await fetch(`${base}/chunk`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'x-upload-id': uploadId,
+        'x-chunk-index': '0',
+      },
+      body: part1,
+    });
+    assert.equal(c0Retry.status, 200);
+
+    const c1 = await fetch(`${base}/chunk`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'x-upload-id': uploadId,
+        'x-chunk-index': '1',
+      },
+      body: part2,
+    });
+    assert.equal(c1.status, 200);
+
+    const doneRes = await fetch(`${base}/complete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uploadId }),
+    });
+    const doneJson = (await doneRes.json()) as {
+      filename?: string;
+      sizeBytes?: number;
+      error?: string;
+    };
+    assert.equal(doneRes.status, 201, `Complete failed: ${doneJson.error || ''}`);
+    assert.ok(doneJson.filename);
+    assert.equal(doneJson.sizeBytes, full.length);
+    uploadedFilename = doneJson.filename!;
+
+    const assembled = fs.readFileSync(path.join(MEDIA_DIR, uploadedFilename));
+    assert.deepEqual(assembled, full);
+    assert.equal(fs.existsSync(path.join(DATA_DIR, 'uploads', uploadId)), false);
+  } finally {
+    if (server) {
+      await new Promise<void>((resolve) => server!.close(() => resolve()));
+    }
+    if (uploadedFilename) {
+      const target = path.join(MEDIA_DIR, uploadedFilename);
+      if (fs.existsSync(target)) fs.unlinkSync(target);
+    }
+    if (uploadId) {
+      const sessionDir = path.join(DATA_DIR, 'uploads', uploadId);
+      if (fs.existsSync(sessionDir)) fs.rmSync(sessionDir, { recursive: true, force: true });
+    }
+  }
+});

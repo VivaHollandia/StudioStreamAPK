@@ -38,9 +38,26 @@ import {
   type TrackDetectionSensitivity,
 } from './track-detector';
 
-const FFMPEG_BIN = resolveFfmpegBin();
+let FFMPEG_BIN = resolveFfmpegBin();
 const FFPROBE_BIN = resolveFfprobeBin();
 const LOCAL_YTDLP_BIN = path.join(DATA_DIR, 'bin', process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp');
+const LOCAL_FFMPEG_BIN = path.join(DATA_DIR, 'bin', process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
+
+export function getFfmpegBin(): string {
+  if (process.env.FFMPEG_PATH && fs.existsSync(process.env.FFMPEG_PATH)) {
+    FFMPEG_BIN = process.env.FFMPEG_PATH;
+    return FFMPEG_BIN;
+  }
+  if (binaryExistsOnDisk(FFMPEG_BIN)) {
+    return FFMPEG_BIN;
+  }
+  if (fs.existsSync(LOCAL_FFMPEG_BIN)) {
+    FFMPEG_BIN = LOCAL_FFMPEG_BIN;
+    return FFMPEG_BIN;
+  }
+  FFMPEG_BIN = resolveFfmpegBin();
+  return FFMPEG_BIN;
+}
 
 export function getYtDlpBin(): string {
   if (process.env.YTDLP_PATH && fs.existsSync(process.env.YTDLP_PATH)) {
@@ -212,6 +229,62 @@ export async function ensureYtDlpInstalled(): Promise<boolean> {
   })();
 
   return ytDlpInstallInflight;
+}
+
+let ffmpegInstallInflight: Promise<boolean> | null = null;
+
+/**
+ * Ensures a working `ffmpeg` binary is ready. Checks system PATH / bundled static
+ * binary first, and on minimal Linux containers (e.g. Cloud Run) downloads the
+ * standalone static FFmpeg release into `data/bin/` so deployment size stays tiny.
+ */
+export async function ensureFfmpegInstalled(): Promise<boolean> {
+  const currentBin = getFfmpegBin();
+  if (binaryExistsOnDisk(currentBin) && (await checkBinaryAsync(currentBin))) {
+    BINARY_STATUS.ffmpeg = true;
+    return true;
+  }
+  if (ffmpegInstallInflight) {
+    return ffmpegInstallInflight;
+  }
+
+  ffmpegInstallInflight = (async () => {
+    try {
+      const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+      const url =
+        process.platform === 'win32'
+          ? 'https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-win32-x64'
+          : process.platform === 'darwin'
+            ? `https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-${arch}`
+            : `https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-linux-${arch}`;
+
+      fs.mkdirSync(path.dirname(LOCAL_FFMPEG_BIN), { recursive: true });
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 90_000);
+      const res = await fetch(url, { redirect: 'follow', signal: controller.signal });
+      clearTimeout(timer);
+      if (!res.ok) return false;
+
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length < 5_000_000) return false;
+
+      const tmpDest = `${LOCAL_FFMPEG_BIN}.tmp_${process.pid}`;
+      fs.writeFileSync(tmpDest, buf);
+      if (process.platform !== 'win32') {
+        fs.chmodSync(tmpDest, 0o755);
+      }
+      fs.renameSync(tmpDest, LOCAL_FFMPEG_BIN);
+      FFMPEG_BIN = LOCAL_FFMPEG_BIN;
+      BINARY_STATUS.ffmpeg = await checkBinaryAsync(LOCAL_FFMPEG_BIN);
+      return BINARY_STATUS.ffmpeg;
+    } catch {
+      return false;
+    } finally {
+      ffmpegInstallInflight = null;
+    }
+  })();
+
+  return ffmpegInstallInflight;
 }
 
 const YTDLP_CACHE_DIR = path.join(DATA_DIR, 'yt-dlp-cache');
@@ -1725,26 +1798,67 @@ export function runIsolatedProcess(
  * Probes media duration in seconds using ffprobe.
  */
 export async function probeDurationSeconds(filePath: string): Promise<number> {
-  if (!BINARY_STATUS.ffprobe) return 16;
-  try {
-    const { stdout } = await runIsolatedProcess(
-      FFPROBE_BIN,
-      [
-        '-v',
-        'error',
-        '-show_entries',
-        'format=duration',
-        '-of',
-        'default=noprint_wrappers=1:nokey=1',
-        filePath,
-      ],
-      { timeoutMs: 10_000 }
-    );
-    const secs = Number(stdout.trim());
-    return Number.isFinite(secs) && secs > 0 ? Math.round(secs) : 16;
-  } catch {
-    return 16;
+  if (BINARY_STATUS.ffprobe) {
+    try {
+      const { stdout } = await runIsolatedProcess(
+        FFPROBE_BIN,
+        [
+          '-v',
+          'error',
+          '-show_entries',
+          'format=duration',
+          '-of',
+          'default=noprint_wrappers=1:nokey=1',
+          filePath,
+        ],
+        { timeoutMs: 10_000 }
+      );
+      const secs = Number(stdout.trim());
+      if (Number.isFinite(secs) && secs > 0) return Math.round(secs);
+    } catch {
+      // Fall through to ffmpeg stderr probe
+    }
   }
+
+  // Fallback: parse `Duration: HH:MM:SS.xx` from ffmpeg -i stderr when ffprobe is not installed
+  const ffmpegBin = getFfmpegBin();
+  if (BINARY_STATUS.ffmpeg || binaryExistsOnDisk(ffmpegBin)) {
+    try {
+      const stderr = await new Promise<string>((resolve) => {
+        const child = spawn(ffmpegBin, ['-hide_banner', '-i', filePath], {
+          stdio: ['ignore', 'ignore', 'pipe'],
+          shell: false,
+        });
+        let errBuf = '';
+        const timer = setTimeout(() => {
+          child.kill('SIGKILL');
+          resolve(errBuf);
+        }, 10_000);
+        child.stderr.on('data', (chunk: Buffer) => {
+          if (errBuf.length < 65_536) errBuf += chunk.toString('utf8');
+        });
+        child.on('error', () => {
+          clearTimeout(timer);
+          resolve(errBuf);
+        });
+        child.on('close', () => {
+          clearTimeout(timer);
+          resolve(errBuf);
+        });
+      });
+      const m = stderr.match(/Duration:\s*(\d{1,3}):(\d{2}):(\d{2}(?:\.\d+)?)/i);
+      if (m) {
+        const secs =
+          Number.parseInt(m[1], 10) * 3600 +
+          Number.parseInt(m[2], 10) * 60 +
+          Number.parseFloat(m[3]);
+        if (Number.isFinite(secs) && secs > 0) return Math.round(secs);
+      }
+    } catch {
+      // Ignore fallback error
+    }
+  }
+  return 16;
 }
 
 /**
@@ -4975,11 +5089,11 @@ export async function executeYouTubeCourseDownloadAndSplit(params: {
     };
   }
   const ytDlpBin = getYtDlpBin();
-  if (!ensureBinaryReady('ffmpeg', FFMPEG_BIN)) {
+  if (!ensureBinaryReady('ffmpeg', getFfmpegBin()) && !(await ensureFfmpegInstalled())) {
     return {
       downloaded: false,
       needsCookies: false,
-      reason: 'FFmpeg binary was not found on this computer (needed to merge and split MP4 chapters). Re-install StudyStream from the latest self-contained .dmg/.exe installer.',
+      reason: 'FFmpeg binary was not found on this server (needed to merge and split MP4 chapters).',
       lessonFiles: [],
     };
   }
@@ -5034,9 +5148,17 @@ export async function executeYouTubeCourseDownloadAndSplit(params: {
           signal: params.signal,
           timeoutMs: 900_000,
           onStdoutLine: (line) => {
+            if (/\[Merger\]/i.test(line)) {
+              params.onProgress(60, 'Merging video & audio streams...');
+              return;
+            }
+            if (/\[ExtractAudio\]/i.test(line)) {
+              params.onProgress(60, 'Preparing audio stream for splitting...');
+              return;
+            }
             const pctMatch = line.match(/(\d+(?:\.\d+)?)%/);
             if (pctMatch) {
-              const pct = Math.min(60, Math.max(8, Math.round(Number(pctMatch[1]) * 0.55) + 5));
+              const pct = Math.min(59, Math.max(8, Math.round(Number(pctMatch[1]) * 0.54) + 5));
               params.onProgress(pct, `Downloading source course video (${pctMatch[1]}%)...`);
             }
           },
@@ -5084,7 +5206,9 @@ export async function executeYouTubeCourseDownloadAndSplit(params: {
     };
   }
 
-  if (params.mode === 'video') {
+  // Skip slow full-file re-encoding on multi-chapter splits: each chapter uses instant
+  // stream-copy (`-c copy`) first and only re-encodes individual clips if needed.
+  if (params.mode === 'video' && params.chapters.length <= 1) {
     params.onProgress(61, 'Ensuring QuickTime H.264/AAC compatibility before splitting...');
     await ensureQuickTimeCompatibleMp4(tempSourcePath, {
       signal: params.signal,
@@ -5100,7 +5224,7 @@ export async function executeYouTubeCourseDownloadAndSplit(params: {
         : params.audioCodec;
   const lessonFiles: Array<{ lessonIndex: number; outputFilename: string; sizeBytes: number }> = [];
   const stamp = Date.now().toString(36);
-  const concurrency = Math.min(4, Math.max(1, params.chapters.length));
+  const concurrency = Math.min(6, Math.max(1, params.chapters.length));
   let nextIdx = 0;
   let completedSplits = 0;
 
@@ -5172,7 +5296,7 @@ export async function executeYouTubeCourseDownloadAndSplit(params: {
         );
       }
     } else {
-      const audioArgs = [
+      const baseAudioArgs = [
         '-y',
         '-hide_banner',
         '-loglevel',
@@ -5185,16 +5309,34 @@ export async function executeYouTubeCourseDownloadAndSplit(params: {
         String(clipDuration),
         '-vn',
       ];
-      if (outExt === 'mp3') audioArgs.push('-c:a', 'libmp3lame', '-b:a', params.audioBitrate);
-      else if (outExt === 'flac') audioArgs.push('-c:a', 'flac');
-      else if (outExt === 'opus') audioArgs.push('-c:a', 'libopus', '-b:a', params.audioBitrate);
-      else audioArgs.push('-c:a', 'aac', '-b:a', params.audioBitrate);
-      audioArgs.push(outputPath);
+      if (outExt === 'm4a') {
+        // Fast stream-copy for m4a source audio (~20x faster across 50+ track compilations)
+        try {
+          await runIsolatedProcess(
+            FFMPEG_BIN,
+            [...baseAudioArgs, '-c:a', 'copy', outputPath],
+            { signal: params.signal, timeoutMs: 60_000 }
+          );
+        } catch {
+          await runIsolatedProcess(
+            FFMPEG_BIN,
+            [...baseAudioArgs, '-c:a', 'aac', '-b:a', params.audioBitrate, outputPath],
+            { signal: params.signal, timeoutMs: 120_000 }
+          );
+        }
+      } else {
+        const audioArgs = [...baseAudioArgs];
+        if (outExt === 'mp3') audioArgs.push('-c:a', 'libmp3lame', '-b:a', params.audioBitrate);
+        else if (outExt === 'flac') audioArgs.push('-c:a', 'flac');
+        else if (outExt === 'opus') audioArgs.push('-c:a', 'libopus', '-b:a', params.audioBitrate);
+        else audioArgs.push('-c:a', 'aac', '-b:a', params.audioBitrate);
+        audioArgs.push(outputPath);
 
-      await runIsolatedProcess(FFMPEG_BIN, audioArgs, {
-        signal: params.signal,
-        timeoutMs: 120_000,
-      });
+        await runIsolatedProcess(FFMPEG_BIN, audioArgs, {
+          signal: params.signal,
+          timeoutMs: 120_000,
+        });
+      }
     }
 
     if (fs.existsSync(outputPath)) {
@@ -5515,7 +5657,7 @@ export async function detectTracksInMediaSource(params: {
   const sensitivity = params.sensitivity || 'auto';
   const minTrackSeconds = Math.max(15, Math.min(300, Math.round(params.minTrackSeconds ?? 45)));
 
-  if (!ensureBinaryReady('ffmpeg', FFMPEG_BIN)) {
+  if (!ensureBinaryReady('ffmpeg', getFfmpegBin()) && !(await ensureFfmpegInstalled())) {
     throw new Error('FFmpeg binary is required for automatic audio track detection.');
   }
 

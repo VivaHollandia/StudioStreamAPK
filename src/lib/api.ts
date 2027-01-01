@@ -83,6 +83,13 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const rawText = await res.text();
 
   if (!contentType.includes('application/json')) {
+    const missingApiRoute =
+      res.status === 404 && /Cannot\s+(?:GET|POST|PUT|PATCH|DELETE)\s+\/api\//i.test(rawText);
+    if (missingApiRoute) {
+      throw new Error(
+        'Your connected StudyStream server is running an older version without this feature yet. Republish your web app backend (or update your self-hosted server) and try again.'
+      );
+    }
     const looksLikeHtml = /^\s*<(?:!doctype|html)/i.test(rawText);
     if (looksLikeHtml) {
       throw new Error(
@@ -182,13 +189,97 @@ export const api = {
     return request<{ results: CourseSearchResult[] }>(`/api/search?${qs.toString()}`);
   },
 
-  uploadMedia: (file: File) => {
-    const fd = new FormData();
-    fd.append('file', file);
-    return request<{ filename: string; sizeBytes: number; durationSeconds: number; url: string }>(
-      '/api/media/upload',
-      { method: 'POST', body: fd }
-    );
+  uploadMedia: async (
+    file: File,
+    onProgress?: (info: { percent: number; loadedBytes: number; totalBytes: number }) => void
+  ): Promise<{ filename: string; sizeBytes: number; durationSeconds: number; url: string }> => {
+    const CHUNK_THRESHOLD_BYTES = 12 * 1024 * 1024;
+    if (file.size <= CHUNK_THRESHOLD_BYTES) {
+      onProgress?.({ percent: 10, loadedBytes: 0, totalBytes: file.size });
+      const fd = new FormData();
+      fd.append('file', file);
+      const uploaded = await request<{
+        filename: string;
+        sizeBytes: number;
+        durationSeconds: number;
+        url: string;
+      }>('/api/media/upload', { method: 'POST', body: fd });
+      onProgress?.({ percent: 100, loadedBytes: file.size, totalBytes: file.size });
+      return uploaded;
+    }
+
+    const init = await request<{
+      uploadId: string;
+      chunkSizeBytes: number;
+      totalChunks: number;
+    }>('/api/media/upload/init', {
+      method: 'POST',
+      body: JSON.stringify({ filename: file.name, sizeBytes: file.size }),
+    });
+
+    const chunkSize = init.chunkSizeBytes || 8 * 1024 * 1024;
+    const totalChunks = Math.ceil(file.size / chunkSize);
+
+    for (let i = 0; i < totalChunks; i += 1) {
+      const start = i * chunkSize;
+      const end = Math.min(file.size, start + chunkSize);
+      const slice = file.slice(start, end);
+      const headers = new Headers({
+        'Content-Type': 'application/octet-stream',
+        'X-Upload-Id': init.uploadId,
+        'X-Chunk-Index': String(i),
+      });
+      if (memoryAuthToken) {
+        headers.set('Authorization', `Bearer ${memoryAuthToken}`);
+      }
+      const chunkUrl = resolveApiUrl('/api/media/upload/chunk');
+
+      let ok = false;
+      let lastErr: Error | null = null;
+      for (let attempt = 0; attempt < 2 && !ok; attempt += 1) {
+        try {
+          const resp = await fetch(chunkUrl, {
+            method: 'POST',
+            headers,
+            body: slice,
+          });
+          if (!resp.ok) {
+            const errText = await resp.text().catch(() => '');
+            let msg = `Chunk upload failed (${resp.status}).`;
+            try {
+              const parsed = JSON.parse(errText) as { error?: string };
+              if (parsed.error) msg = parsed.error;
+            } catch {
+              // ignore non-JSON body
+            }
+            throw new Error(msg);
+          }
+          ok = true;
+        } catch (err) {
+          lastErr = err instanceof Error ? err : new Error('Network error during chunk upload.');
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 600));
+          }
+        }
+      }
+      if (!ok) {
+        throw lastErr || new Error('Upload interrupted. Please try again.');
+      }
+      const pct = Math.min(98, Math.round((end / file.size) * 98));
+      onProgress?.({ percent: pct, loadedBytes: end, totalBytes: file.size });
+    }
+
+    const completed = await request<{
+      filename: string;
+      sizeBytes: number;
+      durationSeconds: number;
+      url: string;
+    }>('/api/media/upload/complete', {
+      method: 'POST',
+      body: JSON.stringify({ uploadId: init.uploadId }),
+    });
+    onProgress?.({ percent: 100, loadedBytes: file.size, totalBytes: file.size });
+    return completed;
   },
 
   convertMedia: (payload: Record<string, unknown>) =>

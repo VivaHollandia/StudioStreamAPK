@@ -179,6 +179,83 @@ function fetchJson(url, headers = {}) {
   });
 }
 
+function fetchText(url, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(
+      url,
+      {
+        headers: {
+          'User-Agent': 'StudyStream-Desktop-Updater',
+          Accept: 'text/html,application/xhtml+xml',
+          ...headers,
+        },
+      },
+      (res) => {
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          text += chunk;
+          if (text.length > 2 * 1024 * 1024) {
+            req.destroy(new Error('GitHub response too large'));
+          }
+        });
+        res.on('end', () => {
+          resolve({
+            status: res.statusCode || 0,
+            location: String(res.headers.location || ''),
+            text,
+          });
+        });
+      }
+    );
+    req.setTimeout(15000, () => req.destroy(new Error('GitHub request timed out')));
+    req.on('error', reject);
+  });
+}
+
+async function fetchReleaseViaWebFallback(parsedRepo, fetchTextImpl = fetchText) {
+  const latestRedirect = await fetchTextImpl(`https://github.com/${parsedRepo}/releases/latest`);
+  if (latestRedirect.status === 404) {
+    return null;
+  }
+  const locMatch = String(latestRedirect.location || '').match(/\/releases\/tag\/([^/?#]+)/i);
+  if (!locMatch) {
+    return null;
+  }
+  const tagName = decodeURIComponent(locMatch[1]).trim();
+  if (!tagName) return null;
+
+  const assetsPage = await fetchTextImpl(
+    `https://github.com/${parsedRepo}/releases/expanded_assets/${encodeURIComponent(tagName)}`
+  );
+  if (assetsPage.status < 200 || assetsPage.status >= 300) {
+    return null;
+  }
+
+  const assetMap = new Map();
+  const escapedRepo = parsedRepo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const hrefRe = new RegExp(`/${escapedRepo}/releases/download/[^"'\\s<>]+`, 'gi');
+  const matches = String(assetsPage.text || '').match(hrefRe) || [];
+  for (const relPath of matches) {
+    const fullUrl = `https://github.com${relPath}`;
+    if (!isAllowedGitHubDownloadUrl(fullUrl)) continue;
+    const rawName = relPath.split('/').pop() || '';
+    const name = decodeURIComponent(rawName);
+    if (name && !assetMap.has(name)) {
+      assetMap.set(name, { name, browser_download_url: fullUrl, size: 0 });
+    }
+  }
+
+  return {
+    tag_name: tagName,
+    name: `StudyStream ${tagName}`,
+    body: '',
+    published_at: '',
+    html_url: `https://github.com/${parsedRepo}/releases/tag/${encodeURIComponent(tagName)}`,
+    assets: Array.from(assetMap.values()),
+  };
+}
+
 async function checkForDesktopGitHubUpdate({
   repo,
   currentVersion,
@@ -186,6 +263,7 @@ async function checkForDesktopGitHubUpdate({
   arch = process.arch,
   isPortable = false,
   fetchJsonImpl = fetchJson,
+  fetchTextImpl = fetchText,
 }) {
   const parsedRepo = parseGitHubRepo(repo || DEFAULT_GITHUB_REPO);
   if (!parsedRepo) {
@@ -230,6 +308,20 @@ async function checkForDesktopGitHubUpdate({
         arch,
         noReleasesYet: true,
       };
+    }
+  } else if (latestRes.status === 403 || latestRes.status === 429) {
+    // GitHub unauthenticated REST API rate limit (60 req/hr per IP): fall back to github.com web redirect + expanded_assets
+    try {
+      releaseData = await fetchReleaseViaWebFallback(parsedRepo, fetchTextImpl);
+    } catch {
+      releaseData = null;
+    }
+    if (!releaseData) {
+      throw new Error(
+        'GitHub API rate limit reached (HTTP 403). Please wait a few minutes and try again, or open github.com/' +
+          parsedRepo +
+          '/releases.'
+      );
     }
   } else if (latestRes.status < 200 || latestRes.status >= 300) {
     throw new Error(`GitHub Releases returned HTTP ${latestRes.status}`);
@@ -449,6 +541,7 @@ module.exports = {
   isAllowedGitHubDownloadUrl,
   sanitizeInstallerFilename,
   pickDesktopReleaseAsset,
+  fetchReleaseViaWebFallback,
   checkForDesktopGitHubUpdate,
   downloadFileWithProgress,
   launchDownloadedDesktopInstaller,

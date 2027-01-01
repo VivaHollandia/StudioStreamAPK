@@ -145839,6 +145839,22 @@ async function detectTracksInLocalMedia(params) {
 var FFMPEG_BIN2 = resolveFfmpegBin();
 var FFPROBE_BIN2 = resolveFfprobeBin();
 var LOCAL_YTDLP_BIN = import_node_path6.default.join(DATA_DIR, "bin", process.platform === "win32" ? "yt-dlp.exe" : "yt-dlp");
+var LOCAL_FFMPEG_BIN = import_node_path6.default.join(DATA_DIR, "bin", process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg");
+function getFfmpegBin() {
+  if (process.env.FFMPEG_PATH && import_node_fs5.default.existsSync(process.env.FFMPEG_PATH)) {
+    FFMPEG_BIN2 = process.env.FFMPEG_PATH;
+    return FFMPEG_BIN2;
+  }
+  if (binaryExistsOnDisk(FFMPEG_BIN2)) {
+    return FFMPEG_BIN2;
+  }
+  if (import_node_fs5.default.existsSync(LOCAL_FFMPEG_BIN)) {
+    FFMPEG_BIN2 = LOCAL_FFMPEG_BIN;
+    return FFMPEG_BIN2;
+  }
+  FFMPEG_BIN2 = resolveFfmpegBin();
+  return FFMPEG_BIN2;
+}
 function getYtDlpBin() {
   if (process.env.YTDLP_PATH && import_node_fs5.default.existsSync(process.env.YTDLP_PATH)) {
     return process.env.YTDLP_PATH;
@@ -145976,6 +145992,45 @@ async function ensureYtDlpInstalled() {
     }
   })();
   return ytDlpInstallInflight;
+}
+var ffmpegInstallInflight = null;
+async function ensureFfmpegInstalled() {
+  const currentBin = getFfmpegBin();
+  if (binaryExistsOnDisk(currentBin) && await checkBinaryAsync(currentBin)) {
+    BINARY_STATUS.ffmpeg = true;
+    return true;
+  }
+  if (ffmpegInstallInflight) {
+    return ffmpegInstallInflight;
+  }
+  ffmpegInstallInflight = (async () => {
+    try {
+      const arch = process.arch === "arm64" ? "arm64" : "x64";
+      const url2 = process.platform === "win32" ? "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-win32-x64" : process.platform === "darwin" ? `https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-${arch}` : `https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-linux-${arch}`;
+      import_node_fs5.default.mkdirSync(import_node_path6.default.dirname(LOCAL_FFMPEG_BIN), { recursive: true });
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 9e4);
+      const res = await fetch(url2, { redirect: "follow", signal: controller.signal });
+      clearTimeout(timer);
+      if (!res.ok) return false;
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length < 5e6) return false;
+      const tmpDest = `${LOCAL_FFMPEG_BIN}.tmp_${process.pid}`;
+      import_node_fs5.default.writeFileSync(tmpDest, buf);
+      if (process.platform !== "win32") {
+        import_node_fs5.default.chmodSync(tmpDest, 493);
+      }
+      import_node_fs5.default.renameSync(tmpDest, LOCAL_FFMPEG_BIN);
+      FFMPEG_BIN2 = LOCAL_FFMPEG_BIN;
+      BINARY_STATUS.ffmpeg = await checkBinaryAsync(LOCAL_FFMPEG_BIN);
+      return BINARY_STATUS.ffmpeg;
+    } catch {
+      return false;
+    } finally {
+      ffmpegInstallInflight = null;
+    }
+  })();
+  return ffmpegInstallInflight;
 }
 var YTDLP_CACHE_DIR = import_node_path6.default.join(DATA_DIR, "yt-dlp-cache");
 function buildYtDlpRuntimeArgs(isYouTube = true) {
@@ -147161,26 +147216,60 @@ function runIsolatedProcess(bin, args, options = {}) {
   });
 }
 async function probeDurationSeconds(filePath) {
-  if (!BINARY_STATUS.ffprobe) return 16;
-  try {
-    const { stdout } = await runIsolatedProcess(
-      FFPROBE_BIN2,
-      [
-        "-v",
-        "error",
-        "-show_entries",
-        "format=duration",
-        "-of",
-        "default=noprint_wrappers=1:nokey=1",
-        filePath
-      ],
-      { timeoutMs: 1e4 }
-    );
-    const secs = Number(stdout.trim());
-    return Number.isFinite(secs) && secs > 0 ? Math.round(secs) : 16;
-  } catch {
-    return 16;
+  if (BINARY_STATUS.ffprobe) {
+    try {
+      const { stdout } = await runIsolatedProcess(
+        FFPROBE_BIN2,
+        [
+          "-v",
+          "error",
+          "-show_entries",
+          "format=duration",
+          "-of",
+          "default=noprint_wrappers=1:nokey=1",
+          filePath
+        ],
+        { timeoutMs: 1e4 }
+      );
+      const secs = Number(stdout.trim());
+      if (Number.isFinite(secs) && secs > 0) return Math.round(secs);
+    } catch {
+    }
   }
+  const ffmpegBin = getFfmpegBin();
+  if (BINARY_STATUS.ffmpeg || binaryExistsOnDisk(ffmpegBin)) {
+    try {
+      const stderr = await new Promise((resolve) => {
+        const child2 = (0, import_node_child_process3.spawn)(ffmpegBin, ["-hide_banner", "-i", filePath], {
+          stdio: ["ignore", "ignore", "pipe"],
+          shell: false
+        });
+        let errBuf = "";
+        const timer = setTimeout(() => {
+          child2.kill("SIGKILL");
+          resolve(errBuf);
+        }, 1e4);
+        child2.stderr.on("data", (chunk2) => {
+          if (errBuf.length < 65536) errBuf += chunk2.toString("utf8");
+        });
+        child2.on("error", () => {
+          clearTimeout(timer);
+          resolve(errBuf);
+        });
+        child2.on("close", () => {
+          clearTimeout(timer);
+          resolve(errBuf);
+        });
+      });
+      const m = stderr.match(/Duration:\s*(\d{1,3}):(\d{2}):(\d{2}(?:\.\d+)?)/i);
+      if (m) {
+        const secs = Number.parseInt(m[1], 10) * 3600 + Number.parseInt(m[2], 10) * 60 + Number.parseFloat(m[3]);
+        if (Number.isFinite(secs) && secs > 0) return Math.round(secs);
+      }
+    } catch {
+    }
+  }
+  return 16;
 }
 async function ensureSampleMediaAssets() {
   if (!BINARY_STATUS.ffmpeg) return;
@@ -149720,11 +149809,11 @@ async function executeYouTubeCourseDownloadAndSplit(params) {
     };
   }
   const ytDlpBin = getYtDlpBin();
-  if (!ensureBinaryReady("ffmpeg", FFMPEG_BIN2)) {
+  if (!ensureBinaryReady("ffmpeg", getFfmpegBin()) && !await ensureFfmpegInstalled()) {
     return {
       downloaded: false,
       needsCookies: false,
-      reason: "FFmpeg binary was not found on this computer (needed to merge and split MP4 chapters). Re-install StudyStream from the latest self-contained .dmg/.exe installer.",
+      reason: "FFmpeg binary was not found on this server (needed to merge and split MP4 chapters).",
       lessonFiles: []
     };
   }
@@ -149775,9 +149864,17 @@ async function executeYouTubeCourseDownloadAndSplit(params) {
           signal: params.signal,
           timeoutMs: 9e5,
           onStdoutLine: (line) => {
+            if (/\[Merger\]/i.test(line)) {
+              params.onProgress(60, "Merging video & audio streams...");
+              return;
+            }
+            if (/\[ExtractAudio\]/i.test(line)) {
+              params.onProgress(60, "Preparing audio stream for splitting...");
+              return;
+            }
             const pctMatch = line.match(/(\d+(?:\.\d+)?)%/);
             if (pctMatch) {
-              const pct = Math.min(60, Math.max(8, Math.round(Number(pctMatch[1]) * 0.55) + 5));
+              const pct = Math.min(59, Math.max(8, Math.round(Number(pctMatch[1]) * 0.54) + 5));
               params.onProgress(pct, `Downloading source course video (${pctMatch[1]}%)...`);
             }
           }
@@ -149821,7 +149918,7 @@ async function executeYouTubeCourseDownloadAndSplit(params) {
       lessonFiles: []
     };
   }
-  if (params.mode === "video") {
+  if (params.mode === "video" && params.chapters.length <= 1) {
     params.onProgress(61, "Ensuring QuickTime H.264/AAC compatibility before splitting...");
     await ensureQuickTimeCompatibleMp4(tempSourcePath, {
       signal: params.signal,
@@ -149831,7 +149928,7 @@ async function executeYouTubeCourseDownloadAndSplit(params) {
   const outExt = params.mode === "video" ? "mp4" : params.audioCodec === "aac" ? "m4a" : params.audioCodec;
   const lessonFiles = [];
   const stamp = Date.now().toString(36);
-  const concurrency = Math.min(4, Math.max(1, params.chapters.length));
+  const concurrency = Math.min(6, Math.max(1, params.chapters.length));
   let nextIdx = 0;
   let completedSplits = 0;
   const splitSingleChapter = async (i2) => {
@@ -149900,7 +149997,7 @@ async function executeYouTubeCourseDownloadAndSplit(params) {
         );
       }
     } else {
-      const audioArgs = [
+      const baseAudioArgs = [
         "-y",
         "-hide_banner",
         "-loglevel",
@@ -149913,15 +150010,32 @@ async function executeYouTubeCourseDownloadAndSplit(params) {
         String(clipDuration),
         "-vn"
       ];
-      if (outExt === "mp3") audioArgs.push("-c:a", "libmp3lame", "-b:a", params.audioBitrate);
-      else if (outExt === "flac") audioArgs.push("-c:a", "flac");
-      else if (outExt === "opus") audioArgs.push("-c:a", "libopus", "-b:a", params.audioBitrate);
-      else audioArgs.push("-c:a", "aac", "-b:a", params.audioBitrate);
-      audioArgs.push(outputPath);
-      await runIsolatedProcess(FFMPEG_BIN2, audioArgs, {
-        signal: params.signal,
-        timeoutMs: 12e4
-      });
+      if (outExt === "m4a") {
+        try {
+          await runIsolatedProcess(
+            FFMPEG_BIN2,
+            [...baseAudioArgs, "-c:a", "copy", outputPath],
+            { signal: params.signal, timeoutMs: 6e4 }
+          );
+        } catch {
+          await runIsolatedProcess(
+            FFMPEG_BIN2,
+            [...baseAudioArgs, "-c:a", "aac", "-b:a", params.audioBitrate, outputPath],
+            { signal: params.signal, timeoutMs: 12e4 }
+          );
+        }
+      } else {
+        const audioArgs = [...baseAudioArgs];
+        if (outExt === "mp3") audioArgs.push("-c:a", "libmp3lame", "-b:a", params.audioBitrate);
+        else if (outExt === "flac") audioArgs.push("-c:a", "flac");
+        else if (outExt === "opus") audioArgs.push("-c:a", "libopus", "-b:a", params.audioBitrate);
+        else audioArgs.push("-c:a", "aac", "-b:a", params.audioBitrate);
+        audioArgs.push(outputPath);
+        await runIsolatedProcess(FFMPEG_BIN2, audioArgs, {
+          signal: params.signal,
+          timeoutMs: 12e4
+        });
+      }
     }
     if (import_node_fs5.default.existsSync(outputPath)) {
       const stat = import_node_fs5.default.statSync(outputPath);
@@ -150165,7 +150279,7 @@ function getStorageStats() {
 async function detectTracksInMediaSource(params) {
   const sensitivity = params.sensitivity || "auto";
   const minTrackSeconds = Math.max(15, Math.min(300, Math.round(params.minTrackSeconds ?? 45)));
-  if (!ensureBinaryReady("ffmpeg", FFMPEG_BIN2)) {
+  if (!ensureBinaryReady("ffmpeg", getFfmpegBin()) && !await ensureFfmpegInstalled()) {
     throw new Error("FFmpeg binary is required for automatic audio track detection.");
   }
   if (params.sourceType === "local") {
@@ -151424,7 +151538,10 @@ async function ensureJobZipArchive(jobId) {
     inFlightZipBuilds.delete(safeJobKey);
   }
 }
-var MAX_UPLOAD_BYTES = (Number(process.env.MAX_UPLOAD_MB) || 500) * 1024 * 1024;
+var MAX_UPLOAD_BYTES = (Number(process.env.MAX_UPLOAD_MB) || 1024) * 1024 * 1024;
+var UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
+var CHUNK_UPLOADS_DIR = import_node_path8.default.join(DATA_DIR, "uploads");
+var SAFE_UPLOAD_ID_RE = /^[a-f0-9]{24,48}$/;
 var ALLOWED_UPLOAD_EXTS = /* @__PURE__ */ new Set([
   ".mp4",
   ".mkv",
@@ -151987,6 +152104,141 @@ function createApiRouter() {
       });
     });
   });
+  router.post("/media/upload/init", (req, res) => {
+    const rawName = String(req.body?.filename || "").trim();
+    const totalSize = Number(req.body?.sizeBytes || 0);
+    if (!rawName || !Number.isFinite(totalSize) || totalSize <= 0) {
+      res.status(400).json({ error: "Invalid upload metadata." });
+      return;
+    }
+    if (totalSize > MAX_UPLOAD_BYTES) {
+      const limitMb = Math.round(MAX_UPLOAD_BYTES / (1024 * 1024));
+      res.status(413).json({ error: `File exceeds the ${limitMb} MB upload limit.` });
+      return;
+    }
+    const parsed = import_node_path8.default.parse(rawName);
+    const ext = parsed.ext.toLowerCase();
+    if (!ALLOWED_UPLOAD_EXTS.has(ext)) {
+      res.status(400).json({
+        error: "Unsupported media format. Upload MP4, MKV, MOV, WEBM, AVI, MP3, WAV, FLAC, M4A, OGG, or OPUS."
+      });
+      return;
+    }
+    const safeBase = sanitizeFilename(parsed.name, "uploaded_media");
+    const finalFilename = `${safeBase}_${Date.now().toString(36)}${ext}`;
+    const uploadId = import_node_crypto3.default.randomBytes(16).toString("hex");
+    const sessionDir = import_node_path8.default.join(CHUNK_UPLOADS_DIR, uploadId);
+    import_node_fs7.default.mkdirSync(sessionDir, { recursive: true });
+    try {
+      const cutoff = Date.now() - 2 * 60 * 60 * 1e3;
+      for (const entry of import_node_fs7.default.readdirSync(CHUNK_UPLOADS_DIR)) {
+        if (!SAFE_UPLOAD_ID_RE.test(entry)) continue;
+        const p = import_node_path8.default.join(CHUNK_UPLOADS_DIR, entry);
+        if (import_node_fs7.default.statSync(p).mtimeMs < cutoff) {
+          import_node_fs7.default.rmSync(p, { recursive: true, force: true });
+        }
+      }
+    } catch {
+    }
+    import_node_fs7.default.writeFileSync(
+      import_node_path8.default.join(sessionDir, "meta.json"),
+      JSON.stringify({ finalFilename, totalSize, receivedBytes: 0, nextIndex: 0 }),
+      "utf8"
+    );
+    res.status(201).json({
+      uploadId,
+      chunkSizeBytes: UPLOAD_CHUNK_BYTES,
+      totalChunks: Math.ceil(totalSize / UPLOAD_CHUNK_BYTES)
+    });
+  });
+  router.post(
+    "/media/upload/chunk",
+    import_express.default.raw({ type: "application/octet-stream", limit: "16mb" }),
+    (req, res) => {
+      const uploadId = String(req.headers["x-upload-id"] || "").trim();
+      const chunkIndex = Number(req.headers["x-chunk-index"]);
+      if (!SAFE_UPLOAD_ID_RE.test(uploadId) || !Number.isInteger(chunkIndex) || chunkIndex < 0) {
+        res.status(400).json({ error: "Invalid upload chunk headers." });
+        return;
+      }
+      const sessionDir = import_node_path8.default.join(CHUNK_UPLOADS_DIR, uploadId);
+      const metaPath = import_node_path8.default.join(sessionDir, "meta.json");
+      const dataPath = import_node_path8.default.join(sessionDir, "payload.part");
+      if (!import_node_fs7.default.existsSync(metaPath)) {
+        res.status(404).json({ error: "Upload session expired or not found." });
+        return;
+      }
+      const bodyBuf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (bodyBuf.length === 0) {
+        res.status(400).json({ error: "Empty upload chunk received." });
+        return;
+      }
+      try {
+        const meta3 = JSON.parse(import_node_fs7.default.readFileSync(metaPath, "utf8"));
+        if (meta3.receivedBytes + bodyBuf.length > MAX_UPLOAD_BYTES) {
+          res.status(413).json({ error: "Upload exceeded maximum allowed size." });
+          return;
+        }
+        if (chunkIndex === meta3.nextIndex - 1 && bodyBuf.length <= meta3.receivedBytes) {
+          res.json({ receivedBytes: meta3.receivedBytes, nextIndex: meta3.nextIndex });
+          return;
+        }
+        if (chunkIndex !== meta3.nextIndex) {
+          res.status(409).json({
+            error: `Out-of-order upload chunk (expected ${meta3.nextIndex}, got ${chunkIndex}).`,
+            nextIndex: meta3.nextIndex
+          });
+          return;
+        }
+        import_node_fs7.default.appendFileSync(dataPath, bodyBuf);
+        meta3.receivedBytes += bodyBuf.length;
+        meta3.nextIndex += 1;
+        import_node_fs7.default.writeFileSync(metaPath, JSON.stringify(meta3), "utf8");
+        res.json({ receivedBytes: meta3.receivedBytes, nextIndex: meta3.nextIndex });
+      } catch (err2) {
+        res.status(500).json({
+          error: err2 instanceof Error ? err2.message : "Failed writing upload chunk."
+        });
+      }
+    }
+  );
+  router.post("/media/upload/complete", async (req, res) => {
+    const uploadId = String(req.body?.uploadId || "").trim();
+    if (!SAFE_UPLOAD_ID_RE.test(uploadId)) {
+      res.status(400).json({ error: "Invalid upload session ID." });
+      return;
+    }
+    const sessionDir = import_node_path8.default.join(CHUNK_UPLOADS_DIR, uploadId);
+    const metaPath = import_node_path8.default.join(sessionDir, "meta.json");
+    const dataPath = import_node_path8.default.join(sessionDir, "payload.part");
+    if (!import_node_fs7.default.existsSync(metaPath) || !import_node_fs7.default.existsSync(dataPath)) {
+      res.status(404).json({ error: "Upload session not found or incomplete." });
+      return;
+    }
+    try {
+      const meta3 = JSON.parse(import_node_fs7.default.readFileSync(metaPath, "utf8"));
+      const destPath = import_node_path8.default.join(MEDIA_DIR, import_node_path8.default.basename(meta3.finalFilename));
+      try {
+        import_node_fs7.default.renameSync(dataPath, destPath);
+      } catch {
+        import_node_fs7.default.copyFileSync(dataPath, destPath);
+        import_node_fs7.default.unlinkSync(dataPath);
+      }
+      const finalStat = import_node_fs7.default.statSync(destPath);
+      const durationSeconds = await probeDurationSeconds(destPath);
+      import_node_fs7.default.rmSync(sessionDir, { recursive: true, force: true });
+      res.status(201).json({
+        filename: import_node_path8.default.basename(destPath),
+        sizeBytes: finalStat.size,
+        durationSeconds,
+        url: `/api/files/${encodeURIComponent(import_node_path8.default.basename(destPath))}`
+      });
+    } catch (err2) {
+      res.status(500).json({
+        error: err2 instanceof Error ? err2.message : "Failed finalizing uploaded file."
+      });
+    }
+  });
   router.post("/media/convert", (req, res) => {
     const parsed = convertRequestSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -152519,6 +152771,11 @@ async function bootstrap() {
     next();
   });
   app.use("/api", createApiRouter());
+  app.use("/api", (_req, res) => {
+    res.status(404).json({
+      error: "API route not found on this StudyStream server version."
+    });
+  });
   const httpServer = import_node_http.default.createServer(app);
   httpServer.requestTimeout = 9e5;
   httpServer.headersTimeout = 65e3;
@@ -152565,6 +152822,9 @@ async function bootstrap() {
           }),
           ensureYtDlpInstalled().catch((err2) => {
             console.warn("yt-dlp initialization skipped:", err2);
+          }),
+          ensureFfmpegInstalled().catch((err2) => {
+            console.warn("ffmpeg initialization skipped:", err2);
           })
         ]);
       }, 1200);

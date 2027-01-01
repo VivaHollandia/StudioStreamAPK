@@ -32,6 +32,7 @@ import {
   createLesson,
   createModule,
   createUser,
+  DATA_DIR,
   deleteCourse,
   deleteLesson,
   findUserByEmail,
@@ -258,7 +259,10 @@ async function ensureJobZipArchive(jobId: string): Promise<{
   }
 }
 
-const MAX_UPLOAD_BYTES = (Number(process.env.MAX_UPLOAD_MB) || 500) * 1024 * 1024;
+const MAX_UPLOAD_BYTES = (Number(process.env.MAX_UPLOAD_MB) || 1024) * 1024 * 1024;
+const UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024; // 8 MB chunks stay well under Cloud Run's 32 MB HTTP/1.1 limit
+const CHUNK_UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
+const SAFE_UPLOAD_ID_RE = /^[a-f0-9]{24,48}$/;
 const ALLOWED_UPLOAD_EXTS = new Set([
   '.mp4',
   '.mkv',
@@ -888,6 +892,157 @@ export function createApiRouter(): express.Router {
         url: `/api/files/${encodeURIComponent(req.file.filename)}`,
       });
     });
+  });
+
+  // Chunked upload for large 300 MB–1 GB+ mobile/cloud videos (bypasses Cloud Run 32 MB body cap)
+  router.post('/media/upload/init', (req, res) => {
+    const rawName = String(req.body?.filename || '').trim();
+    const totalSize = Number(req.body?.sizeBytes || 0);
+    if (!rawName || !Number.isFinite(totalSize) || totalSize <= 0) {
+      res.status(400).json({ error: 'Invalid upload metadata.' });
+      return;
+    }
+    if (totalSize > MAX_UPLOAD_BYTES) {
+      const limitMb = Math.round(MAX_UPLOAD_BYTES / (1024 * 1024));
+      res.status(413).json({ error: `File exceeds the ${limitMb} MB upload limit.` });
+      return;
+    }
+    const parsed = path.parse(rawName);
+    const ext = parsed.ext.toLowerCase();
+    if (!ALLOWED_UPLOAD_EXTS.has(ext)) {
+      res.status(400).json({
+        error: 'Unsupported media format. Upload MP4, MKV, MOV, WEBM, AVI, MP3, WAV, FLAC, M4A, OGG, or OPUS.',
+      });
+      return;
+    }
+    const safeBase = sanitizeFilename(parsed.name, 'uploaded_media');
+    const finalFilename = `${safeBase}_${Date.now().toString(36)}${ext}`;
+    const uploadId = crypto.randomBytes(16).toString('hex');
+    const sessionDir = path.join(CHUNK_UPLOADS_DIR, uploadId);
+    fs.mkdirSync(sessionDir, { recursive: true });
+    // Prune stale unfinished chunk sessions (> 2 hours old)
+    try {
+      const cutoff = Date.now() - 2 * 60 * 60 * 1000;
+      for (const entry of fs.readdirSync(CHUNK_UPLOADS_DIR)) {
+        if (!SAFE_UPLOAD_ID_RE.test(entry)) continue;
+        const p = path.join(CHUNK_UPLOADS_DIR, entry);
+        if (fs.statSync(p).mtimeMs < cutoff) {
+          fs.rmSync(p, { recursive: true, force: true });
+        }
+      }
+    } catch {
+      // Ignore best-effort cleanup
+    }
+    fs.writeFileSync(
+      path.join(sessionDir, 'meta.json'),
+      JSON.stringify({ finalFilename, totalSize, receivedBytes: 0, nextIndex: 0 }),
+      'utf8'
+    );
+    res.status(201).json({
+      uploadId,
+      chunkSizeBytes: UPLOAD_CHUNK_BYTES,
+      totalChunks: Math.ceil(totalSize / UPLOAD_CHUNK_BYTES),
+    });
+  });
+
+  router.post(
+    '/media/upload/chunk',
+    express.raw({ type: 'application/octet-stream', limit: '16mb' }),
+    (req, res) => {
+      const uploadId = String(req.headers['x-upload-id'] || '').trim();
+      const chunkIndex = Number(req.headers['x-chunk-index']);
+      if (!SAFE_UPLOAD_ID_RE.test(uploadId) || !Number.isInteger(chunkIndex) || chunkIndex < 0) {
+        res.status(400).json({ error: 'Invalid upload chunk headers.' });
+        return;
+      }
+      const sessionDir = path.join(CHUNK_UPLOADS_DIR, uploadId);
+      const metaPath = path.join(sessionDir, 'meta.json');
+      const dataPath = path.join(sessionDir, 'payload.part');
+      if (!fs.existsSync(metaPath)) {
+        res.status(404).json({ error: 'Upload session expired or not found.' });
+        return;
+      }
+      const bodyBuf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (bodyBuf.length === 0) {
+        res.status(400).json({ error: 'Empty upload chunk received.' });
+        return;
+      }
+      try {
+        const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as {
+          finalFilename: string;
+          totalSize: number;
+          receivedBytes: number;
+          nextIndex: number;
+        };
+        if (meta.receivedBytes + bodyBuf.length > MAX_UPLOAD_BYTES) {
+          res.status(413).json({ error: 'Upload exceeded maximum allowed size.' });
+          return;
+        }
+        // Idempotent retry handling for already-written chunk index
+        if (chunkIndex === meta.nextIndex - 1 && bodyBuf.length <= meta.receivedBytes) {
+          res.json({ receivedBytes: meta.receivedBytes, nextIndex: meta.nextIndex });
+          return;
+        }
+        if (chunkIndex !== meta.nextIndex) {
+          res.status(409).json({
+            error: `Out-of-order upload chunk (expected ${meta.nextIndex}, got ${chunkIndex}).`,
+            nextIndex: meta.nextIndex,
+          });
+          return;
+        }
+        fs.appendFileSync(dataPath, bodyBuf);
+        meta.receivedBytes += bodyBuf.length;
+        meta.nextIndex += 1;
+        fs.writeFileSync(metaPath, JSON.stringify(meta), 'utf8');
+        res.json({ receivedBytes: meta.receivedBytes, nextIndex: meta.nextIndex });
+      } catch (err) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : 'Failed writing upload chunk.',
+        });
+      }
+    }
+  );
+
+  router.post('/media/upload/complete', async (req, res) => {
+    const uploadId = String(req.body?.uploadId || '').trim();
+    if (!SAFE_UPLOAD_ID_RE.test(uploadId)) {
+      res.status(400).json({ error: 'Invalid upload session ID.' });
+      return;
+    }
+    const sessionDir = path.join(CHUNK_UPLOADS_DIR, uploadId);
+    const metaPath = path.join(sessionDir, 'meta.json');
+    const dataPath = path.join(sessionDir, 'payload.part');
+    if (!fs.existsSync(metaPath) || !fs.existsSync(dataPath)) {
+      res.status(404).json({ error: 'Upload session not found or incomplete.' });
+      return;
+    }
+    try {
+      const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as {
+        finalFilename: string;
+        totalSize: number;
+        receivedBytes: number;
+      };
+      const destPath = path.join(MEDIA_DIR, path.basename(meta.finalFilename));
+      try {
+        fs.renameSync(dataPath, destPath);
+      } catch {
+        fs.copyFileSync(dataPath, destPath);
+        fs.unlinkSync(dataPath);
+      }
+      const finalStat = fs.statSync(destPath);
+      const durationSeconds = await probeDurationSeconds(destPath);
+      fs.rmSync(sessionDir, { recursive: true, force: true });
+      res.status(201).json({
+        filename: path.basename(destPath),
+        sizeBytes: finalStat.size,
+        durationSeconds,
+        url: `/api/files/${encodeURIComponent(path.basename(destPath))}`,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed finalizing uploaded file.',
+      });
+    }
   });
 
   router.post('/media/convert', (req, res) => {
