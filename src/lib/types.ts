@@ -98,6 +98,16 @@ export interface YouTubeMetadata {
   platformLabel?: string;
 }
 
+export type TrackDetectionSensitivity = 'auto' | 'clear' | 'continuous';
+
+export interface TrackDetectionResult {
+  tracks: ChapterMark[];
+  durationSeconds: number;
+  method: 'silence' | 'energy-transition' | 'single-track' | 'chapters';
+  summary: string;
+  detectedCount: number;
+}
+
 export interface PlaylistItem {
   index: number;
   id: string;

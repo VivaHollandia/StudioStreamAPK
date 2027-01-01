@@ -1884,3 +1884,105 @@ test('resolveMediaBinaryPath prioritizes env override, system PATH, then static 
     '/static/ffprobe'
   );
 });
+
+test('track-detector parses silence gaps, ignores brief mid-song pauses, and detects 3 real tracks via FFmpeg (both silence gaps & continuous mix)', async () => {
+  const os = await import('node:os');
+  const { execFileSync } = await import('node:child_process');
+  const {
+    buildTracksFromSilenceIntervals,
+    detectTracksInLocalMedia,
+    parseSilenceDetectOutput,
+  } = await import('./track-detector.ts');
+
+  // 1. Unit test: silence log parsing + ignoring mid-song brief pauses (< minTrackSeconds)
+  const fakeLog = [
+    '[silencedetect @ 0x1] silence_start: 0.0',
+    '[silencedetect @ 0x1] silence_end: 3.5 | silence_duration: 3.5',
+    '[silencedetect @ 0x1] silence_start: 18.0',
+    '[silencedetect @ 0x1] silence_end: 19.0 | silence_duration: 1.0',
+    '[silencedetect @ 0x1] silence_start: 120.0',
+    '[silencedetect @ 0x1] silence_end: 122.5 | silence_duration: 2.5',
+    '[silencedetect @ 0x1] silence_start: 245.0',
+    '[silencedetect @ 0x1] silence_end: 247.0 | silence_duration: 2.0',
+  ].join('\n');
+
+  const intervals = parseSilenceDetectOutput(fakeLog, 360);
+  assert.equal(intervals.length, 4);
+  const built = buildTracksFromSilenceIntervals({
+    silences: intervals,
+    totalDurationSeconds: 360,
+    minTrackSeconds: 45,
+  });
+  assert.equal(built.length, 3);
+  assert.ok(built[0].startSeconds >= 2 && built[0].startSeconds <= 4);
+  assert.ok(built[0].endSeconds >= 120 && built[0].endSeconds <= 121);
+  assert.ok(built[1].startSeconds >= 121 && built[1].startSeconds <= 123);
+  assert.ok(built[1].endSeconds >= 245 && built[1].endSeconds <= 246);
+  assert.ok(built[2].startSeconds >= 246 && built[2].startSeconds <= 248);
+  assert.equal(built[2].endSeconds, 360);
+
+  // 2. Real FFmpeg end-to-end test: 3 tracks separated by 2-second silence gaps
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ss-track-detect-'));
+  try {
+    const albumWav = path.join(tmpDir, 'three_tracks_album.wav');
+    execFileSync('ffmpeg', [
+      '-y',
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=22',
+      '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono:d=2',
+      '-f', 'lavfi', '-i', 'sine=frequency=660:duration=22',
+      '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono:d=2',
+      '-f', 'lavfi', '-i', 'sine=frequency=330:duration=22',
+      '-filter_complex', '[0:a][1:a][2:a][3:a][4:a]concat=n=5:v=0:a=1[out]',
+      '-map', '[out]',
+      albumWav,
+    ]);
+
+    const silenceRes = await detectTracksInLocalMedia({
+      filePath: albumWav,
+      ffmpegBin: 'ffmpeg',
+      totalDurationSeconds: 70,
+      sensitivity: 'auto',
+      minTrackSeconds: 18,
+    });
+    assert.equal(silenceRes.method, 'silence');
+    assert.equal(silenceRes.tracks.length, 3);
+    assert.ok(Math.abs(silenceRes.tracks[0].endSeconds - 22) <= 1);
+    assert.ok(Math.abs(silenceRes.tracks[1].startSeconds - 24) <= 1);
+    assert.ok(Math.abs(silenceRes.tracks[1].endSeconds - 46) <= 1);
+    assert.ok(Math.abs(silenceRes.tracks[2].startSeconds - 48) <= 1);
+
+    // 3. Real FFmpeg end-to-end test: continuous nonstop mix (zero silence, only timbre & dip transitions)
+    const mixWav = path.join(tmpDir, 'continuous_mix.wav');
+    execFileSync('ffmpeg', [
+      '-y',
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-f', 'lavfi', '-i', 'sine=frequency=130:duration=34',
+      '-f', 'lavfi', '-i', 'sine=frequency=130:duration=2,volume=0.15',
+      '-f', 'lavfi', '-i', 'sine=frequency=1100:duration=34',
+      '-f', 'lavfi', '-i', 'sine=frequency=1100:duration=2,volume=0.15',
+      '-f', 'lavfi', '-i', 'sine=frequency=180:duration=34',
+      '-filter_complex', '[0:a][1:a][2:a][3:a][4:a]concat=n=5:v=0:a=1[out]',
+      '-map', '[out]',
+      mixWav,
+    ]);
+
+    const mixRes = await detectTracksInLocalMedia({
+      filePath: mixWav,
+      ffmpegBin: 'ffmpeg',
+      totalDurationSeconds: 106,
+      sensitivity: 'continuous',
+      minTrackSeconds: 25,
+    });
+    assert.equal(mixRes.method, 'energy-transition');
+    assert.equal(mixRes.tracks.length, 3);
+    assert.ok(Math.abs(mixRes.tracks[0].endSeconds - 35) <= 4);
+    assert.ok(Math.abs(mixRes.tracks[1].endSeconds - 71) <= 4);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

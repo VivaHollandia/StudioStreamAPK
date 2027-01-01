@@ -14,6 +14,7 @@ import type {
   PlaylistMetadata,
   QualityPreset,
   StorageStats,
+  TrackDetectionResult,
   VideoQuality,
   YouTubeCookiesStatus,
   YouTubeMetadata,
@@ -32,6 +33,10 @@ import {
 import { binaryExistsOnDisk, resolveFfmpegBin, resolveFfprobeBin } from './binaries';
 import { DATA_DIR, MEDIA_DIR } from './db';
 import { assertPublicResolvedHost, resolveSafePath } from './security';
+import {
+  detectTracksInLocalMedia,
+  type TrackDetectionSensitivity,
+} from './track-detector';
 
 const FFMPEG_BIN = resolveFfmpegBin();
 const FFPROBE_BIN = resolveFfprobeBin();
@@ -5492,4 +5497,171 @@ export function getStorageStats(): StorageStats {
     byKind,
     binaries: BINARY_STATUS,
   };
+}
+
+/**
+ * Automatically detects individual tracks (start & end timestamps) inside a single
+ * multi-track music video or audio file (both local files and YouTube/online video URLs).
+ */
+export async function detectTracksInMediaSource(params: {
+  sourceType: 'local' | 'youtube';
+  sourceFilename?: string;
+  url?: string;
+  sensitivity?: TrackDetectionSensitivity;
+  minTrackSeconds?: number;
+  forceAudioScan?: boolean;
+  signal?: AbortSignal;
+}): Promise<TrackDetectionResult> {
+  const sensitivity = params.sensitivity || 'auto';
+  const minTrackSeconds = Math.max(15, Math.min(300, Math.round(params.minTrackSeconds ?? 45)));
+
+  if (!ensureBinaryReady('ffmpeg', FFMPEG_BIN)) {
+    throw new Error('FFmpeg binary is required for automatic audio track detection.');
+  }
+
+  if (params.sourceType === 'local') {
+    const safeName = sanitizeFilename(params.sourceFilename || '');
+    const filePath = resolveSafePath(MEDIA_DIR, safeName);
+    if (!fs.existsSync(filePath)) {
+      throw new Error(`Local media file "${safeName}" was not found.`);
+    }
+    const durationSeconds = Math.max(1, Math.round(await probeDurationSeconds(filePath)));
+    return detectTracksInLocalMedia({
+      filePath,
+      ffmpegBin: FFMPEG_BIN,
+      totalDurationSeconds: durationSeconds,
+      sensitivity,
+      minTrackSeconds,
+      signal: params.signal,
+    });
+  }
+
+  // YouTube / online video URL audio scan
+  const checked = validateMediaUrl(params.url || '');
+  if (!checked.valid || !checked.normalizedUrl) {
+    throw new Error(checked.error || 'Please enter a valid public video URL.');
+  }
+  await assertPublicResolvedHost(checked.normalizedUrl);
+
+  // If caller allows metadata chapters first and official chapters already exist, return them instantly
+  if (!params.forceAudioScan) {
+    try {
+      const meta = await fetchYouTubeMetadata(checked.normalizedUrl);
+      if (meta.chapters.length >= 2) {
+        return {
+          tracks: meta.chapters,
+          durationSeconds: meta.durationSeconds,
+          method: 'chapters',
+          detectedCount: meta.chapters.length,
+          summary: `Loaded ${meta.chapters.length} chapters from video metadata.`,
+        };
+      }
+    } catch {
+      // Proceed to audio scan
+    }
+  }
+
+  const ytReady = ensureBinaryReady('ytDlp', getYtDlpBin()) || (await ensureYtDlpInstalled());
+  if (!ytReady) {
+    throw new Error('yt-dlp is required to fetch audio for automatic track detection.');
+  }
+  const ytDlpBin = getYtDlpBin();
+
+  const platform = checked.platform || {
+    id: 'youtube' as const,
+    label: 'YouTube',
+    isYouTube: true,
+    allowDirectFallback: false,
+  };
+
+  const tempBase = `_track_scan_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const tempTemplate = resolveSafePath(MEDIA_DIR, `${tempBase}.%(ext)s`);
+  const auth = buildYouTubeAuthArgs();
+
+  const baseArgs: string[] = [
+    '--no-playlist',
+    '--no-write-thumbnail',
+    '--no-write-info-json',
+    '--no-write-description',
+    '--no-warnings',
+    ...buildYtDlpSpeedArgs(8, platform.isYouTube),
+    ...buildYtDlpRuntimeArgs(platform.isYouTube),
+    '-f',
+    'worstaudio[abr>=48]/worstaudio/bestaudio/best',
+    '-o',
+    tempTemplate,
+  ];
+
+  const authAttempts = buildPlatformDownloadAttempts({
+    isYouTube: platform.isYouTube,
+    platformLabel: platform.label,
+    progressVerb: `Scanning ${platform.label} audio for track boundaries`,
+  });
+
+  const cleanupScanTempFiles = () => {
+    try {
+      for (const name of fs.readdirSync(MEDIA_DIR)) {
+        if (name.startsWith(tempBase)) {
+          fs.unlinkSync(path.join(MEDIA_DIR, name));
+        }
+      }
+    } catch {
+      // ignore cleanup failure
+    }
+  };
+
+  let lastErr: unknown = null;
+  let downloadedFile: string | null = null;
+
+  try {
+    for (const attempt of authAttempts) {
+      cleanupScanTempFiles();
+      const isolated = prepareIsolatedCookieArgs(attempt.extraArgs);
+      try {
+        await runIsolatedProcess(
+          ytDlpBin,
+          [...isolated.args, '--no-exec', ...baseArgs, '--', checked.normalizedUrl],
+          {
+            signal: params.signal,
+            timeoutMs: 300_000,
+          }
+        );
+        const match = fs
+          .readdirSync(MEDIA_DIR)
+          .find((name) => name.startsWith(tempBase) && !name.endsWith('.part') && !name.endsWith('.ytdl'));
+        if (match) {
+          const full = resolveSafePath(MEDIA_DIR, match);
+          if (fs.existsSync(full) && fs.statSync(full).size > 0) {
+            downloadedFile = full;
+            break;
+          }
+        }
+      } catch (err) {
+        lastErr = err;
+        if (params.signal?.aborted) break;
+      } finally {
+        isolated.cleanup();
+      }
+    }
+
+    if (!downloadedFile) {
+      const rawMsg =
+        lastErr instanceof Error ? lastErr.message : String(lastErr || 'Audio stream download failed');
+      throw new Error(
+        formatPlatformDownloadError(platform.label, platform.isYouTube, rawMsg, auth.source)
+      );
+    }
+
+    const durationSeconds = Math.max(1, Math.round(await probeDurationSeconds(downloadedFile)));
+    return await detectTracksInLocalMedia({
+      filePath: downloadedFile,
+      ffmpegBin: FFMPEG_BIN,
+      totalDurationSeconds: durationSeconds,
+      sensitivity,
+      minTrackSeconds,
+      signal: params.signal,
+    });
+  } finally {
+    cleanupScanTempFiles();
+  }
 }

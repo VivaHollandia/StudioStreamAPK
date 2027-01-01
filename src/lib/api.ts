@@ -7,6 +7,8 @@ import type {
   MediaJob,
   PlaylistMetadata,
   StorageStats,
+  TrackDetectionResult,
+  TrackDetectionSensitivity,
   TranscriptSegment,
   UserSettings,
   YouTubeCookiesStatus,
@@ -225,6 +227,18 @@ export const api = {
     }),
   splitMedia: (payload: Record<string, unknown>) =>
     request<{ job: MediaJob }>('/api/media/split', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  detectTracks: (payload: {
+    sourceType: 'local' | 'youtube';
+    sourceFilename?: string;
+    url?: string;
+    sensitivity?: TrackDetectionSensitivity;
+    minTrackSeconds?: number;
+    forceAudioScan?: boolean;
+  }) =>
+    request<TrackDetectionResult>('/api/media/detect-tracks', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

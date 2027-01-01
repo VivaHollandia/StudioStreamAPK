@@ -690,6 +690,23 @@ export const splitRequestSchema = z.object({
   moduleTitle: z.string().trim().max(140).optional(),
 });
 
+export const detectTracksRequestSchema = z
+  .object({
+    sourceType: z.enum(['local', 'youtube']),
+    sourceFilename: z.string().trim().min(1).max(180).optional(),
+    url: z.string().trim().min(4).max(1200).optional(),
+    sensitivity: z.enum(['auto', 'clear', 'continuous']).default('auto'),
+    minTrackSeconds: z.number().int().min(15).max(300).default(45),
+    forceAudioScan: z.boolean().default(true),
+  })
+  .refine(
+    (data) => (data.sourceType === 'local' ? Boolean(data.sourceFilename) : Boolean(data.url)),
+    {
+      message: 'Provide a local media filename or a valid public video URL to scan.',
+      path: ['sourceType'],
+    }
+  );
+
 export const thumbnailRequestSchema = z.object({
   sourceFilename: z.string().trim().min(1).max(180),
   timestampSeconds: z.number().min(0).max(86400).default(2),

@@ -69,37 +69,62 @@ export function extractChaptersFromDescription(
   totalDurationSeconds: number
 ): ChapterMark[] {
   const lines = description.split(/\r?\n/);
-  const raw: Array<{ startSeconds: number; title: string }> = [];
+  const raw: Array<{ startSeconds: number; endSeconds?: number; title: string }> = [];
 
-  // Matches timestamp at start of line (with optional bullets/brackets/numbering)
+  // 1. Explicit start-end range at start of line: "00:00 - 03:45 Track Name" or "[00:00–03:45] Track Name"
+  const leadingRangePattern =
+    /^\s*(?:[-•*▪▸]\s*)?(?:\d{1,3}[.)]\s*)?(?:\[|\()?((?:\d{1,2}:)?\d{1,2}:\d{2})\s*[-–—~to]+\s*((?:\d{1,2}:)?\d{1,2}:\d{2})(?:\]|\))?\s*(?:[-–—|:]+\s*)?(.+?)\s*$/i;
+  // 2. Explicit start-end range at end of line: "01. Song Name (00:00 - 03:45)"
+  const trailingRangePattern =
+    /^\s*(?:[-•*▪▸]\s*)?(?:\d{1,3}[.)]\s*)?(.+?)\s*(?:[-–—|:]+\s*)?(?:\[|\()?((?:\d{1,2}:)?\d{1,2}:\d{2})\s*[-–—~to]+\s*((?:\d{1,2}:)?\d{1,2}:\d{2})(?:\]|\))?\s*$/i;
+  // 3. Single timestamp at start of line (with optional track numbering/bullets/brackets)
   const leadingPattern =
-    /^\s*(?:[-•*▪▸]\s*)?(?:\[|\()?((?:\d{1,2}:)?\d{1,2}:\d{2})(?:\]|\))?\s*(?:[-–—|:]+\s*)?(.+?)\s*$/;
-  // Matches timestamp at end of line (e.g. "Lesson 1 - 0:00:00")
+    /^\s*(?:[-•*▪▸]\s*)?(?:\d{1,3}[.)]\s*)?(?:\[|\()?((?:\d{1,2}:)?\d{1,2}:\d{2})(?:\]|\))?\s*(?:[-–—|:]+\s*)?(.+?)\s*$/;
+  // 4. Single timestamp at end of line (e.g. "Lesson 1 - 0:00:00" or "01. Song Name (03:45)")
   const trailingPattern =
-    /^\s*(?:[-•*▪▸]\s*)?(.+?)\s*(?:[-–—|:]+\s*)?(?:\[|\()?((?:\d{1,2}:)?\d{1,2}:\d{2})(?:\]|\))?\s*$/;
+    /^\s*(?:[-•*▪▸]\s*)?(?:\d{1,3}[.)]\s*)?(.+?)\s*(?:[-–—|:]+\s*)?(?:\[|\()?((?:\d{1,2}:)?\d{1,2}:\d{2})(?:\]|\))?\s*$/;
 
   for (const line of lines) {
     const cleaned = line.replace(/[\u200E\u200F\u202A-\u202E]/g, '').trim();
     if (!cleaned) continue;
 
     let startSeconds: number | null = null;
+    let endSeconds: number | undefined;
     let title = '';
 
-    const lead = cleaned.match(leadingPattern);
-    if (lead) {
-      startSeconds = parseTimestamp(lead[1]);
-      title = lead[2].replace(/^[-–—|:]+\s*/, '').trim();
+    const leadRange = cleaned.match(leadingRangePattern);
+    const trailRange = !leadRange ? cleaned.match(trailingRangePattern) : null;
+    if (leadRange) {
+      startSeconds = parseTimestamp(leadRange[1]);
+      const parsedEnd = parseTimestamp(leadRange[2]);
+      if (parsedEnd !== null && startSeconds !== null && parsedEnd > startSeconds) {
+        endSeconds = parsedEnd;
+      }
+      title = leadRange[3].replace(/^[-–—|:]+\s*/, '').trim();
+    } else if (trailRange) {
+      startSeconds = parseTimestamp(trailRange[2]);
+      const parsedEnd = parseTimestamp(trailRange[3]);
+      if (parsedEnd !== null && startSeconds !== null && parsedEnd > startSeconds) {
+        endSeconds = parsedEnd;
+      }
+      title = trailRange[1].replace(/\s*[-–—|:]+$/, '').trim();
     } else {
-      const trail = cleaned.match(trailingPattern);
-      if (trail) {
-        startSeconds = parseTimestamp(trail[2]);
-        title = trail[1].replace(/\s*[-–—|:]+$/, '').trim();
+      const lead = cleaned.match(leadingPattern);
+      if (lead) {
+        startSeconds = parseTimestamp(lead[1]);
+        title = lead[2].replace(/^[-–—|:]+\s*/, '').trim();
+      } else {
+        const trail = cleaned.match(trailingPattern);
+        if (trail) {
+          startSeconds = parseTimestamp(trail[2]);
+          title = trail[1].replace(/\s*[-–—|:]+$/, '').trim();
+        }
       }
     }
 
     if (startSeconds === null || !title) continue;
     if (totalDurationSeconds > 0 && startSeconds >= totalDurationSeconds) continue;
-    raw.push({ startSeconds, title });
+    raw.push({ startSeconds, endSeconds, title });
   }
 
   raw.sort((a, b) => a.startSeconds - b.startSeconds);
@@ -110,22 +135,30 @@ export function extractChaptersFromDescription(
   );
 
   // Estimate reasonable tail duration if totalDurationSeconds is unknown or <= last start
-  const lastStart = deduped[deduped.length - 1]?.startSeconds ?? 0;
+  const lastItem = deduped[deduped.length - 1];
+  const lastStart = lastItem?.startSeconds ?? 0;
+  const lastExplicitEnd = lastItem?.endSeconds ?? 0;
   const avgLen =
     deduped.length > 1
       ? Math.max(60, Math.round(lastStart / (deduped.length - 1)))
       : 600;
-  const effectiveTotal =
-    totalDurationSeconds > lastStart ? totalDurationSeconds : lastStart + avgLen;
+  const effectiveTotal = Math.max(
+    totalDurationSeconds > lastStart ? totalDurationSeconds : lastStart + avgLen,
+    lastExplicitEnd
+  );
 
   return deduped.map((item, idx) => {
     const nextStart =
       idx < deduped.length - 1 ? deduped[idx + 1].startSeconds : effectiveTotal;
+    const computedEnd =
+      item.endSeconds !== undefined && item.endSeconds > item.startSeconds
+        ? Math.min(item.endSeconds, nextStart > item.startSeconds ? nextStart : item.endSeconds)
+        : nextStart;
     return {
       id: `ch_${idx + 1}`,
       title: item.title,
       startSeconds: item.startSeconds,
-      endSeconds: Math.max(item.startSeconds + 1, nextStart),
+      endSeconds: Math.max(item.startSeconds + 1, computedEnd),
     };
   });
 }

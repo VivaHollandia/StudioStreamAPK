@@ -142936,6 +142936,20 @@ var splitRequestSchema = external_exports.object({
   courseTitle: external_exports.string().trim().max(140).optional(),
   moduleTitle: external_exports.string().trim().max(140).optional()
 });
+var detectTracksRequestSchema = external_exports.object({
+  sourceType: external_exports.enum(["local", "youtube"]),
+  sourceFilename: external_exports.string().trim().min(1).max(180).optional(),
+  url: external_exports.string().trim().min(4).max(1200).optional(),
+  sensitivity: external_exports.enum(["auto", "clear", "continuous"]).default("auto"),
+  minTrackSeconds: external_exports.number().int().min(15).max(300).default(45),
+  forceAudioScan: external_exports.boolean().default(true)
+}).refine(
+  (data) => data.sourceType === "local" ? Boolean(data.sourceFilename) : Boolean(data.url),
+  {
+    message: "Provide a local media filename or a valid public video URL to scan.",
+    path: ["sourceType"]
+  }
+);
 var thumbnailRequestSchema = external_exports.object({
   sourceFilename: external_exports.string().trim().min(1).max(180),
   timestampSeconds: external_exports.number().min(0).max(86400).default(2)
@@ -145007,7 +145021,7 @@ async function ensureSampleDocumentAssets() {
 }
 
 // server/media-engine.ts
-var import_node_child_process2 = require("node:child_process");
+var import_node_child_process3 = require("node:child_process");
 var import_node_fs5 = __toESM(require("node:fs"), 1);
 var import_node_os2 = __toESM(require("node:os"), 1);
 var import_node_path6 = __toESM(require("node:path"), 1);
@@ -145045,42 +145059,69 @@ function formatDuration(seconds) {
 function extractChaptersFromDescription(description, totalDurationSeconds) {
   const lines = description.split(/\r?\n/);
   const raw = [];
-  const leadingPattern = /^\s*(?:[-•*▪▸]\s*)?(?:\[|\()?((?:\d{1,2}:)?\d{1,2}:\d{2})(?:\]|\))?\s*(?:[-–—|:]+\s*)?(.+?)\s*$/;
-  const trailingPattern = /^\s*(?:[-•*▪▸]\s*)?(.+?)\s*(?:[-–—|:]+\s*)?(?:\[|\()?((?:\d{1,2}:)?\d{1,2}:\d{2})(?:\]|\))?\s*$/;
+  const leadingRangePattern = /^\s*(?:[-•*▪▸]\s*)?(?:\d{1,3}[.)]\s*)?(?:\[|\()?((?:\d{1,2}:)?\d{1,2}:\d{2})\s*[-–—~to]+\s*((?:\d{1,2}:)?\d{1,2}:\d{2})(?:\]|\))?\s*(?:[-–—|:]+\s*)?(.+?)\s*$/i;
+  const trailingRangePattern = /^\s*(?:[-•*▪▸]\s*)?(?:\d{1,3}[.)]\s*)?(.+?)\s*(?:[-–—|:]+\s*)?(?:\[|\()?((?:\d{1,2}:)?\d{1,2}:\d{2})\s*[-–—~to]+\s*((?:\d{1,2}:)?\d{1,2}:\d{2})(?:\]|\))?\s*$/i;
+  const leadingPattern = /^\s*(?:[-•*▪▸]\s*)?(?:\d{1,3}[.)]\s*)?(?:\[|\()?((?:\d{1,2}:)?\d{1,2}:\d{2})(?:\]|\))?\s*(?:[-–—|:]+\s*)?(.+?)\s*$/;
+  const trailingPattern = /^\s*(?:[-•*▪▸]\s*)?(?:\d{1,3}[.)]\s*)?(.+?)\s*(?:[-–—|:]+\s*)?(?:\[|\()?((?:\d{1,2}:)?\d{1,2}:\d{2})(?:\]|\))?\s*$/;
   for (const line of lines) {
     const cleaned = line.replace(/[\u200E\u200F\u202A-\u202E]/g, "").trim();
     if (!cleaned) continue;
     let startSeconds = null;
+    let endSeconds;
     let title = "";
-    const lead = cleaned.match(leadingPattern);
-    if (lead) {
-      startSeconds = parseTimestamp(lead[1]);
-      title = lead[2].replace(/^[-–—|:]+\s*/, "").trim();
+    const leadRange = cleaned.match(leadingRangePattern);
+    const trailRange = !leadRange ? cleaned.match(trailingRangePattern) : null;
+    if (leadRange) {
+      startSeconds = parseTimestamp(leadRange[1]);
+      const parsedEnd = parseTimestamp(leadRange[2]);
+      if (parsedEnd !== null && startSeconds !== null && parsedEnd > startSeconds) {
+        endSeconds = parsedEnd;
+      }
+      title = leadRange[3].replace(/^[-–—|:]+\s*/, "").trim();
+    } else if (trailRange) {
+      startSeconds = parseTimestamp(trailRange[2]);
+      const parsedEnd = parseTimestamp(trailRange[3]);
+      if (parsedEnd !== null && startSeconds !== null && parsedEnd > startSeconds) {
+        endSeconds = parsedEnd;
+      }
+      title = trailRange[1].replace(/\s*[-–—|:]+$/, "").trim();
     } else {
-      const trail = cleaned.match(trailingPattern);
-      if (trail) {
-        startSeconds = parseTimestamp(trail[2]);
-        title = trail[1].replace(/\s*[-–—|:]+$/, "").trim();
+      const lead = cleaned.match(leadingPattern);
+      if (lead) {
+        startSeconds = parseTimestamp(lead[1]);
+        title = lead[2].replace(/^[-–—|:]+\s*/, "").trim();
+      } else {
+        const trail = cleaned.match(trailingPattern);
+        if (trail) {
+          startSeconds = parseTimestamp(trail[2]);
+          title = trail[1].replace(/\s*[-–—|:]+$/, "").trim();
+        }
       }
     }
     if (startSeconds === null || !title) continue;
     if (totalDurationSeconds > 0 && startSeconds >= totalDurationSeconds) continue;
-    raw.push({ startSeconds, title });
+    raw.push({ startSeconds, endSeconds, title });
   }
   raw.sort((a4, b) => a4.startSeconds - b.startSeconds);
   const deduped = raw.filter(
     (item, idx) => idx === 0 || item.startSeconds > raw[idx - 1].startSeconds
   );
-  const lastStart = deduped[deduped.length - 1]?.startSeconds ?? 0;
+  const lastItem = deduped[deduped.length - 1];
+  const lastStart = lastItem?.startSeconds ?? 0;
+  const lastExplicitEnd = lastItem?.endSeconds ?? 0;
   const avgLen = deduped.length > 1 ? Math.max(60, Math.round(lastStart / (deduped.length - 1))) : 600;
-  const effectiveTotal = totalDurationSeconds > lastStart ? totalDurationSeconds : lastStart + avgLen;
+  const effectiveTotal = Math.max(
+    totalDurationSeconds > lastStart ? totalDurationSeconds : lastStart + avgLen,
+    lastExplicitEnd
+  );
   return deduped.map((item, idx) => {
     const nextStart = idx < deduped.length - 1 ? deduped[idx + 1].startSeconds : effectiveTotal;
+    const computedEnd = item.endSeconds !== void 0 && item.endSeconds > item.startSeconds ? Math.min(item.endSeconds, nextStart > item.startSeconds ? nextStart : item.endSeconds) : nextStart;
     return {
       id: `ch_${idx + 1}`,
       title: item.title,
       startSeconds: item.startSeconds,
-      endSeconds: Math.max(item.startSeconds + 1, nextStart)
+      endSeconds: Math.max(item.startSeconds + 1, computedEnd)
     };
   });
 }
@@ -145318,6 +145359,482 @@ function resolveJobOutputDisplayNames(job, courses) {
   });
 }
 
+// server/track-detector.ts
+var import_node_child_process2 = require("node:child_process");
+function parseSilenceDetectOutput(stderr, totalDurationSeconds) {
+  const intervals = [];
+  let pendingStart = null;
+  for (const line of stderr.split(/\r?\n/)) {
+    const startMatch = line.match(/silence_start:\s*(-?\d+(?:\.\d+)?)/);
+    if (startMatch) {
+      pendingStart = Math.max(0, Number.parseFloat(startMatch[1]));
+      continue;
+    }
+    const endMatch = line.match(
+      /silence_end:\s*(-?\d+(?:\.\d+)?)(?:\s*\|\s*silence_duration:\s*(-?\d+(?:\.\d+)?))?/
+    );
+    if (endMatch) {
+      const end = Math.max(0, Number.parseFloat(endMatch[1]));
+      const parsedDur = endMatch[2] ? Number.parseFloat(endMatch[2]) : NaN;
+      const start = pendingStart !== null ? pendingStart : Number.isFinite(parsedDur) ? Math.max(0, end - parsedDur) : end;
+      const duration3 = Number.isFinite(parsedDur) ? Math.max(0, parsedDur) : Math.max(0, end - start);
+      if (end > start && duration3 > 0) {
+        intervals.push({ start, end, duration: duration3 });
+      }
+      pendingStart = null;
+    }
+  }
+  if (pendingStart !== null && typeof totalDurationSeconds === "number" && totalDurationSeconds > pendingStart + 0.25) {
+    intervals.push({
+      start: pendingStart,
+      end: totalDurationSeconds,
+      duration: totalDurationSeconds - pendingStart
+    });
+  }
+  intervals.sort((a4, b) => a4.start - b.start);
+  return intervals;
+}
+function buildTracksFromSilenceIntervals(params) {
+  const total = Math.max(1, Math.round(params.totalDurationSeconds));
+  const minTrack = Math.max(10, Math.round(params.minTrackSeconds ?? 35));
+  const margin = Math.max(0, Math.min(1, params.trimMarginSeconds ?? 0.25));
+  const prefix = params.titlePrefix || "Track";
+  const sorted = [...params.silences].filter((s) => Number.isFinite(s.start) && Number.isFinite(s.end) && s.end > s.start).sort((a4, b) => a4.start - b.start);
+  let effectiveStart = 0;
+  let effectiveEnd = total;
+  const internalGaps = [];
+  for (const gap of sorted) {
+    if (gap.start <= 2 && gap.end < total - minTrack) {
+      if (gap.end > 2) {
+        effectiveStart = Math.max(0, Math.floor(gap.end - margin));
+      }
+      continue;
+    }
+    if (gap.end >= total - 2 && gap.start > effectiveStart + minTrack) {
+      effectiveEnd = Math.min(total, Math.ceil(gap.start + margin));
+      continue;
+    }
+    internalGaps.push(gap);
+  }
+  const chosenGaps = [];
+  for (const gap of internalGaps) {
+    const gapMid = (gap.start + gap.end) / 2;
+    if (gapMid - effectiveStart < minTrack) continue;
+    if (effectiveEnd - gapMid < minTrack) continue;
+    const prev = chosenGaps[chosenGaps.length - 1];
+    if (prev) {
+      const prevMid = (prev.start + prev.end) / 2;
+      if (gapMid - prevMid < minTrack) {
+        if (gap.duration > prev.duration) {
+          chosenGaps[chosenGaps.length - 1] = gap;
+        }
+        continue;
+      }
+    }
+    chosenGaps.push(gap);
+  }
+  if (chosenGaps.length === 0) {
+    return [
+      {
+        id: "trk_1",
+        title: `${prefix} 01`,
+        startSeconds: effectiveStart,
+        endSeconds: Math.max(effectiveStart + 1, effectiveEnd)
+      }
+    ];
+  }
+  const tracks = [];
+  let cursorStart = effectiveStart;
+  for (let i2 = 0; i2 < chosenGaps.length; i2 += 1) {
+    const gap = chosenGaps[i2];
+    const trackEnd = Math.min(
+      effectiveEnd,
+      Math.max(cursorStart + 1, Math.round(gap.start + margin))
+    );
+    tracks.push({
+      id: `trk_${tracks.length + 1}`,
+      title: `${prefix} ${String(tracks.length + 1).padStart(2, "0")}`,
+      startSeconds: cursorStart,
+      endSeconds: trackEnd
+    });
+    const nextStart = Math.max(trackEnd, Math.floor(gap.end - margin));
+    cursorStart = Math.min(effectiveEnd - 1, nextStart);
+  }
+  if (effectiveEnd - cursorStart >= 2) {
+    tracks.push({
+      id: `trk_${tracks.length + 1}`,
+      title: `${prefix} ${String(tracks.length + 1).padStart(2, "0")}`,
+      startSeconds: cursorStart,
+      endSeconds: effectiveEnd
+    });
+  }
+  return tracks;
+}
+function median(values2) {
+  if (values2.length === 0) return 0;
+  const sorted = [...values2].sort((a4, b) => a4 - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+function mean(values2) {
+  if (values2.length === 0) return 0;
+  let sum = 0;
+  for (let i2 = 0; i2 < values2.length; i2 += 1) sum += values2[i2];
+  return sum / values2.length;
+}
+function detectTracksFromPcmFrames(params) {
+  const frames = params.frames;
+  const total = Math.max(1, Math.round(params.totalDurationSeconds || frames.length));
+  const minTrack = Math.max(15, Math.round(params.minTrackSeconds ?? 45));
+  const sensitivity = params.sensitivity || "auto";
+  const prefix = params.titlePrefix || "Track";
+  if (frames.length < minTrack * 2) {
+    return [
+      {
+        id: "trk_1",
+        title: `${prefix} 01`,
+        startSeconds: 0,
+        endSeconds: total
+      }
+    ];
+  }
+  const win = Math.min(12, Math.max(5, Math.floor(minTrack / 4)));
+  const n = frames.length;
+  const dipScores = new Float64Array(n);
+  const timbreScores = new Float64Array(n);
+  for (let t = win + 2; t < n - win - 2; t += 1) {
+    const localMinDb = Math.min(frames[t - 1].rmsDb, frames[t].rmsDb, frames[t + 1].rmsDb);
+    const contextDb = [];
+    for (let k = Math.max(0, t - win - 4); k <= Math.min(n - 1, t + win + 4); k += 1) {
+      if (Math.abs(k - t) >= 3) contextDb.push(frames[k].rmsDb);
+    }
+    const ctxMedianDb = median(contextDb);
+    const dbDrop = Math.max(0, ctxMedianDb - localMinDb);
+    dipScores[t] = dbDrop >= 4 ? dbDrop : dbDrop * 0.25;
+    const zcrBefore = [];
+    const zcrAfter = [];
+    const bassBefore = [];
+    const bassAfter = [];
+    const dbBefore = [];
+    const dbAfter = [];
+    for (let k = t - win - 2; k < t - 2; k += 1) {
+      zcrBefore.push(frames[k].zcr);
+      bassBefore.push(frames[k].bassRatio);
+      dbBefore.push(frames[k].rmsDb);
+    }
+    for (let k = t + 2; k < t + win + 2; k += 1) {
+      zcrAfter.push(frames[k].zcr);
+      bassAfter.push(frames[k].bassRatio);
+      dbAfter.push(frames[k].rmsDb);
+    }
+    const zcrDiff = Math.abs(mean(zcrAfter) - mean(zcrBefore));
+    const bassDiff = Math.abs(mean(bassAfter) - mean(bassBefore));
+    const levelDiff = Math.abs(mean(dbAfter) - mean(dbBefore));
+    timbreScores[t] = zcrDiff * 18 + bassDiff * 14 + Math.min(12, levelDiff * 0.45);
+  }
+  const combined = new Float64Array(n);
+  const activeVals = [];
+  for (let t = win + 2; t < n - win - 2; t += 1) {
+    const dip = dipScores[t];
+    const timbre = timbreScores[t];
+    const score = dip * 0.9 + timbre * 1.15 + (dip >= 4 && timbre >= 1.8 ? 4 : 0);
+    combined[t] = score;
+    activeVals.push(score);
+  }
+  if (activeVals.length === 0) {
+    return [{ id: "trk_1", title: `${prefix} 01`, startSeconds: 0, endSeconds: total }];
+  }
+  const avgScore = mean(activeVals);
+  let varianceSum = 0;
+  for (const v of activeVals) {
+    const d = v - avgScore;
+    varianceSum += d * d;
+  }
+  const stdScore = Math.sqrt(varianceSum / activeVals.length);
+  const zMultiplier = sensitivity === "continuous" ? 1.35 : sensitivity === "clear" ? 2.1 : 1.65;
+  const minAbsoluteThreshold = sensitivity === "continuous" ? 3.2 : 4.2;
+  const threshold = Math.max(minAbsoluteThreshold, avgScore + zMultiplier * stdScore);
+  const candidates = [];
+  const localRadius = Math.max(4, Math.floor(minTrack / 5));
+  for (let t = Math.max(minTrack, win + 2); t < Math.min(n - minTrack, n - win - 2); t += 1) {
+    const s = combined[t];
+    if (s < threshold) continue;
+    let isPeak = true;
+    for (let k = Math.max(0, t - localRadius); k <= Math.min(n - 1, t + localRadius); k += 1) {
+      if (k !== t && combined[k] > s) {
+        isPeak = false;
+        break;
+      }
+    }
+    if (isPeak) {
+      let bestCut = t;
+      let lowestDb = frames[t].rmsDb;
+      for (let k = Math.max(minTrack, t - 3); k <= Math.min(n - minTrack, t + 3); k += 1) {
+        if (frames[k].rmsDb < lowestDb) {
+          lowestDb = frames[k].rmsDb;
+          bestCut = k;
+        }
+      }
+      candidates.push({ second: bestCut, score: s });
+    }
+  }
+  candidates.sort((a4, b) => b.score - a4.score);
+  const chosenSplits = [];
+  const maxAllowedTracks = Math.max(2, Math.min(60, Math.floor(total / minTrack)));
+  for (const cand of candidates) {
+    if (chosenSplits.length >= maxAllowedTracks - 1) break;
+    const tooClose = chosenSplits.some((s) => Math.abs(s - cand.second) < minTrack);
+    if (!tooClose) {
+      chosenSplits.push(cand.second);
+    }
+  }
+  chosenSplits.sort((a4, b) => a4 - b);
+  if (chosenSplits.length === 0) {
+    return [{ id: "trk_1", title: `${prefix} 01`, startSeconds: 0, endSeconds: total }];
+  }
+  const boundaries = [0, ...chosenSplits, total];
+  const tracks = [];
+  for (let i2 = 0; i2 < boundaries.length - 1; i2 += 1) {
+    const startSeconds = boundaries[i2];
+    const endSeconds = Math.max(startSeconds + 1, boundaries[i2 + 1]);
+    tracks.push({
+      id: `trk_${i2 + 1}`,
+      title: `${prefix} ${String(i2 + 1).padStart(2, "0")}`,
+      startSeconds,
+      endSeconds
+    });
+  }
+  return tracks;
+}
+function runFfmpegSilencePass(params) {
+  return new Promise((resolve, reject2) => {
+    const args = [
+      "-hide_banner",
+      "-nostats",
+      "-i",
+      params.filePath,
+      "-vn",
+      "-af",
+      `silencedetect=noise=${params.noiseDb}dB:d=${params.minSilenceSeconds}`,
+      "-f",
+      "null",
+      "-"
+    ];
+    const child2 = (0, import_node_child_process2.spawn)(params.ffmpegBin, args, {
+      stdio: ["ignore", "ignore", "pipe"],
+      shell: false
+    });
+    let stderr = "";
+    child2.stderr.on("data", (chunk2) => {
+      if (stderr.length < 2 * 1024 * 1024) {
+        stderr += chunk2.toString("utf8");
+      }
+    });
+    const timeout = setTimeout(() => {
+      child2.kill("SIGKILL");
+      reject2(new Error("Audio silence scan timed out."));
+    }, 18e4);
+    const onAbort = () => {
+      child2.kill("SIGKILL");
+      reject2(new Error("Audio scan cancelled."));
+    };
+    params.signal?.addEventListener("abort", onAbort, { once: true });
+    child2.on("error", (err2) => {
+      clearTimeout(timeout);
+      params.signal?.removeEventListener("abort", onAbort);
+      reject2(err2);
+    });
+    child2.on("close", (code) => {
+      clearTimeout(timeout);
+      params.signal?.removeEventListener("abort", onAbort);
+      if (code === 0) {
+        resolve(stderr);
+      } else {
+        reject2(new Error(`FFmpeg silence analysis failed (exit ${code}): ${stderr.slice(-300)}`));
+      }
+    });
+  });
+}
+function extractAudioFeatureFrames(params) {
+  return new Promise((resolve, reject2) => {
+    const sampleRate = 4e3;
+    const args = [
+      "-hide_banner",
+      "-v",
+      "error",
+      "-i",
+      params.filePath,
+      "-vn",
+      "-ac",
+      "1",
+      "-ar",
+      String(sampleRate),
+      "-f",
+      "s16le",
+      "pipe:1"
+    ];
+    const child2 = (0, import_node_child_process2.spawn)(params.ffmpegBin, args, {
+      stdio: ["ignore", "pipe", "pipe"],
+      shell: false
+    });
+    const frames = [];
+    let leftover = Buffer.alloc(0);
+    let sampleCount = 0;
+    let sumSq = 0;
+    let bassSumSq = 0;
+    let zcrCount = 0;
+    let prevSample = 0;
+    let lpState = 0;
+    const lpAlpha = 0.32;
+    let stderr = "";
+    child2.stderr.on("data", (chunk2) => {
+      if (stderr.length < 32768) stderr += chunk2.toString("utf8");
+    });
+    child2.stdout.on("data", (chunk2) => {
+      const buf = leftover.length > 0 ? Buffer.concat([leftover, chunk2]) : chunk2;
+      const usableBytes = buf.length - buf.length % 2;
+      leftover = usableBytes < buf.length ? buf.subarray(usableBytes) : Buffer.alloc(0);
+      for (let off = 0; off < usableBytes; off += 2) {
+        const sample2 = buf.readInt16LE(off) / 32768;
+        sumSq += sample2 * sample2;
+        lpState = lpState + lpAlpha * (sample2 - lpState);
+        bassSumSq += lpState * lpState;
+        if (sample2 >= 0 && prevSample < 0 || sample2 < 0 && prevSample >= 0) {
+          zcrCount += 1;
+        }
+        prevSample = sample2;
+        sampleCount += 1;
+        if (sampleCount >= sampleRate) {
+          const rms = Math.sqrt(sumSq / sampleCount);
+          const rmsDb = rms > 1e-6 ? 20 * Math.log10(rms) : -96;
+          const bassRatio = sumSq > 1e-9 ? Math.min(1, bassSumSq / sumSq) : 0;
+          const zcr = zcrCount / sampleCount;
+          frames.push({
+            second: frames.length,
+            rmsDb,
+            zcr,
+            bassRatio
+          });
+          sampleCount = 0;
+          sumSq = 0;
+          bassSumSq = 0;
+          zcrCount = 0;
+        }
+      }
+    });
+    const timeout = setTimeout(() => {
+      child2.kill("SIGKILL");
+      reject2(new Error("Audio transition scan timed out."));
+    }, 18e4);
+    const onAbort = () => {
+      child2.kill("SIGKILL");
+      reject2(new Error("Audio transition scan cancelled."));
+    };
+    params.signal?.addEventListener("abort", onAbort, { once: true });
+    child2.on("error", (err2) => {
+      clearTimeout(timeout);
+      params.signal?.removeEventListener("abort", onAbort);
+      reject2(err2);
+    });
+    child2.on("close", (code) => {
+      clearTimeout(timeout);
+      params.signal?.removeEventListener("abort", onAbort);
+      if (sampleCount >= sampleRate / 4) {
+        const rms = Math.sqrt(sumSq / sampleCount);
+        const rmsDb = rms > 1e-6 ? 20 * Math.log10(rms) : -96;
+        const bassRatio = sumSq > 1e-9 ? Math.min(1, bassSumSq / sumSq) : 0;
+        frames.push({
+          second: frames.length,
+          rmsDb,
+          zcr: zcrCount / sampleCount,
+          bassRatio
+        });
+      }
+      if (code === 0) {
+        resolve(frames);
+      } else {
+        reject2(new Error(`FFmpeg audio feature scan failed (exit ${code}): ${stderr.slice(-300)}`));
+      }
+    });
+  });
+}
+async function detectTracksInLocalMedia(params) {
+  const sensitivity = params.sensitivity || "auto";
+  const minTrackSeconds = Math.max(15, Math.min(300, Math.round(params.minTrackSeconds ?? 45)));
+  const totalDurationSeconds = Math.max(1, Math.round(params.totalDurationSeconds));
+  const silencePasses = sensitivity === "clear" ? [
+    { noiseDb: -38, minSilenceSeconds: 1.2 },
+    { noiseDb: -32, minSilenceSeconds: 0.9 }
+  ] : sensitivity === "continuous" ? [] : [
+    { noiseDb: -32, minSilenceSeconds: 1 },
+    { noiseDb: -26, minSilenceSeconds: 0.8 },
+    { noiseDb: -22, minSilenceSeconds: 0.6 }
+  ];
+  for (const pass of silencePasses) {
+    const stderr = await runFfmpegSilencePass({
+      filePath: params.filePath,
+      ffmpegBin: params.ffmpegBin,
+      noiseDb: pass.noiseDb,
+      minSilenceSeconds: pass.minSilenceSeconds,
+      signal: params.signal
+    });
+    const silences = parseSilenceDetectOutput(stderr, totalDurationSeconds);
+    const tracks = buildTracksFromSilenceIntervals({
+      silences,
+      totalDurationSeconds,
+      minTrackSeconds,
+      titlePrefix: "Track"
+    });
+    if (tracks.length >= 2) {
+      return {
+        tracks,
+        durationSeconds: totalDurationSeconds,
+        method: "silence",
+        detectedCount: tracks.length,
+        summary: `Detected ${tracks.length} tracks via silence/fade gaps (${pass.noiseDb} dB, min ${pass.minSilenceSeconds}s gap).`
+      };
+    }
+  }
+  if (sensitivity !== "clear") {
+    const frames = await extractAudioFeatureFrames({
+      filePath: params.filePath,
+      ffmpegBin: params.ffmpegBin,
+      signal: params.signal
+    });
+    const effectiveDur = Math.max(totalDurationSeconds, frames.length);
+    const tracks = detectTracksFromPcmFrames({
+      frames,
+      totalDurationSeconds: effectiveDur,
+      minTrackSeconds,
+      sensitivity,
+      titlePrefix: "Track"
+    });
+    if (tracks.length >= 2) {
+      return {
+        tracks,
+        durationSeconds: effectiveDur,
+        method: "energy-transition",
+        detectedCount: tracks.length,
+        summary: `Detected ${tracks.length} tracks via continuous audio energy & timbre transitions.`
+      };
+    }
+  }
+  return {
+    tracks: [
+      {
+        id: "trk_1",
+        title: "Track 01",
+        startSeconds: 0,
+        endSeconds: totalDurationSeconds
+      }
+    ],
+    durationSeconds: totalDurationSeconds,
+    method: "single-track",
+    detectedCount: 1,
+    summary: 'Only 1 continuous track detected at the current threshold. Try "Continuous Mix / Crossfade" mode or a shorter minimum track length.'
+  };
+}
+
 // server/media-engine.ts
 var FFMPEG_BIN2 = resolveFfmpegBin();
 var FFPROBE_BIN2 = resolveFfprobeBin();
@@ -145350,13 +145867,13 @@ function checkBinary(bin) {
     const isFfmpegFamily = /(?:ffmpeg|ffprobe)(?:\.exe)?$/i.test(bin);
     const primaryArg = isFfmpegFamily ? "-version" : "--version";
     const fallbackArg = isFfmpegFamily ? "--version" : "-version";
-    const res = (0, import_node_child_process2.spawnSync)(bin, [primaryArg], {
+    const res = (0, import_node_child_process3.spawnSync)(bin, [primaryArg], {
       shell: false,
       timeout: 15e3,
       stdio: "ignore"
     });
     if (res.status === 0) return true;
-    const alt = (0, import_node_child_process2.spawnSync)(bin, [fallbackArg], {
+    const alt = (0, import_node_child_process3.spawnSync)(bin, [fallbackArg], {
       shell: false,
       timeout: 1e4,
       stdio: "ignore"
@@ -145369,7 +145886,7 @@ function checkBinary(bin) {
 function checkBinaryAsync(bin) {
   const tryFlag = (flag, timeoutMs) => new Promise((resolve) => {
     try {
-      const child2 = (0, import_node_child_process2.spawn)(bin, [flag], { shell: false, stdio: "ignore" });
+      const child2 = (0, import_node_child_process3.spawn)(bin, [flag], { shell: false, stdio: "ignore" });
       let settled = false;
       const finish = (ok) => {
         if (settled) return;
@@ -146535,7 +147052,7 @@ function runIsolatedProcess(bin, args, options = {}) {
         childEnv[key] = process.env[key];
       }
     }
-    const child2 = (0, import_node_child_process2.spawn)(bin, args, {
+    const child2 = (0, import_node_child_process3.spawn)(bin, args, {
       shell: false,
       stdio: ["ignore", "pipe", "pipe"],
       env: childEnv
@@ -149645,6 +150162,139 @@ function getStorageStats() {
     binaries: BINARY_STATUS
   };
 }
+async function detectTracksInMediaSource(params) {
+  const sensitivity = params.sensitivity || "auto";
+  const minTrackSeconds = Math.max(15, Math.min(300, Math.round(params.minTrackSeconds ?? 45)));
+  if (!ensureBinaryReady("ffmpeg", FFMPEG_BIN2)) {
+    throw new Error("FFmpeg binary is required for automatic audio track detection.");
+  }
+  if (params.sourceType === "local") {
+    const safeName = sanitizeFilename(params.sourceFilename || "");
+    const filePath = resolveSafePath(MEDIA_DIR, safeName);
+    if (!import_node_fs5.default.existsSync(filePath)) {
+      throw new Error(`Local media file "${safeName}" was not found.`);
+    }
+    const durationSeconds = Math.max(1, Math.round(await probeDurationSeconds(filePath)));
+    return detectTracksInLocalMedia({
+      filePath,
+      ffmpegBin: FFMPEG_BIN2,
+      totalDurationSeconds: durationSeconds,
+      sensitivity,
+      minTrackSeconds,
+      signal: params.signal
+    });
+  }
+  const checked = validateMediaUrl(params.url || "");
+  if (!checked.valid || !checked.normalizedUrl) {
+    throw new Error(checked.error || "Please enter a valid public video URL.");
+  }
+  await assertPublicResolvedHost(checked.normalizedUrl);
+  if (!params.forceAudioScan) {
+    try {
+      const meta3 = await fetchYouTubeMetadata(checked.normalizedUrl);
+      if (meta3.chapters.length >= 2) {
+        return {
+          tracks: meta3.chapters,
+          durationSeconds: meta3.durationSeconds,
+          method: "chapters",
+          detectedCount: meta3.chapters.length,
+          summary: `Loaded ${meta3.chapters.length} chapters from video metadata.`
+        };
+      }
+    } catch {
+    }
+  }
+  const ytReady = ensureBinaryReady("ytDlp", getYtDlpBin()) || await ensureYtDlpInstalled();
+  if (!ytReady) {
+    throw new Error("yt-dlp is required to fetch audio for automatic track detection.");
+  }
+  const ytDlpBin = getYtDlpBin();
+  const platform = checked.platform || {
+    id: "youtube",
+    label: "YouTube",
+    isYouTube: true,
+    allowDirectFallback: false
+  };
+  const tempBase = `_track_scan_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const tempTemplate = resolveSafePath(MEDIA_DIR, `${tempBase}.%(ext)s`);
+  const auth = buildYouTubeAuthArgs();
+  const baseArgs = [
+    "--no-playlist",
+    "--no-write-thumbnail",
+    "--no-write-info-json",
+    "--no-write-description",
+    "--no-warnings",
+    ...buildYtDlpSpeedArgs(8, platform.isYouTube),
+    ...buildYtDlpRuntimeArgs(platform.isYouTube),
+    "-f",
+    "worstaudio[abr>=48]/worstaudio/bestaudio/best",
+    "-o",
+    tempTemplate
+  ];
+  const authAttempts = buildPlatformDownloadAttempts({
+    isYouTube: platform.isYouTube,
+    platformLabel: platform.label,
+    progressVerb: `Scanning ${platform.label} audio for track boundaries`
+  });
+  const cleanupScanTempFiles = () => {
+    try {
+      for (const name of import_node_fs5.default.readdirSync(MEDIA_DIR)) {
+        if (name.startsWith(tempBase)) {
+          import_node_fs5.default.unlinkSync(import_node_path6.default.join(MEDIA_DIR, name));
+        }
+      }
+    } catch {
+    }
+  };
+  let lastErr = null;
+  let downloadedFile = null;
+  try {
+    for (const attempt of authAttempts) {
+      cleanupScanTempFiles();
+      const isolated = prepareIsolatedCookieArgs(attempt.extraArgs);
+      try {
+        await runIsolatedProcess(
+          ytDlpBin,
+          [...isolated.args, "--no-exec", ...baseArgs, "--", checked.normalizedUrl],
+          {
+            signal: params.signal,
+            timeoutMs: 3e5
+          }
+        );
+        const match = import_node_fs5.default.readdirSync(MEDIA_DIR).find((name) => name.startsWith(tempBase) && !name.endsWith(".part") && !name.endsWith(".ytdl"));
+        if (match) {
+          const full = resolveSafePath(MEDIA_DIR, match);
+          if (import_node_fs5.default.existsSync(full) && import_node_fs5.default.statSync(full).size > 0) {
+            downloadedFile = full;
+            break;
+          }
+        }
+      } catch (err2) {
+        lastErr = err2;
+        if (params.signal?.aborted) break;
+      } finally {
+        isolated.cleanup();
+      }
+    }
+    if (!downloadedFile) {
+      const rawMsg = lastErr instanceof Error ? lastErr.message : String(lastErr || "Audio stream download failed");
+      throw new Error(
+        formatPlatformDownloadError(platform.label, platform.isYouTube, rawMsg, auth.source)
+      );
+    }
+    const durationSeconds = Math.max(1, Math.round(await probeDurationSeconds(downloadedFile)));
+    return await detectTracksInLocalMedia({
+      filePath: downloadedFile,
+      ffmpegBin: FFMPEG_BIN2,
+      totalDurationSeconds: durationSeconds,
+      sensitivity,
+      minTrackSeconds,
+      signal: params.signal
+    });
+  } finally {
+    cleanupScanTempFiles();
+  }
+}
 
 // server/routes.ts
 var import_node_crypto3 = __toESM(require("node:crypto"), 1);
@@ -151465,6 +152115,32 @@ function createApiRouter() {
       payload: parsed.data
     });
     res.status(202).json({ job });
+  });
+  router.post("/media/detect-tracks", async (req, res) => {
+    const parsed = detectTracksRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message || "Invalid track detection request"
+      });
+      return;
+    }
+    const controller = new AbortController();
+    req.on("close", () => {
+      if (!res.writableEnded) controller.abort();
+    });
+    try {
+      const result2 = await detectTracksInMediaSource({
+        ...parsed.data,
+        signal: controller.signal
+      });
+      res.json(result2);
+    } catch (err2) {
+      if (!res.headersSent) {
+        res.status(422).json({
+          error: err2 instanceof Error ? err2.message : "Could not automatically detect tracks in this media."
+        });
+      }
+    }
   });
   router.post("/media/thumbnail", (req, res) => {
     const parsed = thumbnailRequestSchema.safeParse(req.body);

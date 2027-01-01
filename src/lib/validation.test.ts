@@ -614,4 +614,26 @@ test('updateLessonSchema and createCourseSchema accept long playlist folder tags
   assert.equal(updateLessonSchema.safeParse({ tags: [tooLongTag] }).success, false);
 });
 
+test('extractChaptersFromDescription parses explicit start-end ranges and numbered music tracklists accurately', () => {
+  const tracklist = [
+    '01. 00:00 - 03:40 Opening Melody',
+    '02. Midnight Rain (03:45 - 07:15)',
+    '[07:20–10:50] Acoustic Outro',
+  ].join('\n');
+
+  const parsed = extractChaptersFromDescription(tracklist, 700);
+  assert.equal(parsed.length, 3);
+  assert.equal(parsed[0].title, 'Opening Melody');
+  assert.equal(parsed[0].startSeconds, 0);
+  assert.equal(parsed[0].endSeconds, 220);
+
+  assert.equal(parsed[1].title, 'Midnight Rain');
+  assert.equal(parsed[1].startSeconds, 225);
+  assert.equal(parsed[1].endSeconds, 435);
+
+  assert.equal(parsed[2].title, 'Acoustic Outro');
+  assert.equal(parsed[2].startSeconds, 440);
+  assert.equal(parsed[2].endSeconds, 650);
+});
+
 

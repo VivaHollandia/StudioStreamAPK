@@ -10,6 +10,7 @@ import {
   batchDocConvertSchema,
   convertRequestSchema,
   createCourseSchema,
+  detectTracksRequestSchema,
   docConvertRequestSchema,
   downloadRequestSchema,
   mediaUrlSchema,
@@ -47,6 +48,7 @@ import { DOC_ENGINE_CAPABILITIES } from './document-engine';
 import {
   BINARY_STATUS,
   clearYouTubeCookies,
+  detectTracksInMediaSource,
   fetchPlaylistMetadata,
   fetchYouTubeMetadata,
   getStorageStats,
@@ -1042,6 +1044,36 @@ export function createApiRouter(): express.Router {
       payload: parsed.data as unknown as Record<string, unknown>,
     });
     res.status(202).json({ job });
+  });
+
+  router.post('/media/detect-tracks', async (req, res) => {
+    const parsed = detectTracksRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Invalid track detection request',
+      });
+      return;
+    }
+    const controller = new AbortController();
+    req.on('close', () => {
+      if (!res.writableEnded) controller.abort();
+    });
+    try {
+      const result = await detectTracksInMediaSource({
+        ...parsed.data,
+        signal: controller.signal,
+      });
+      res.json(result);
+    } catch (err) {
+      if (!res.headersSent) {
+        res.status(422).json({
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Could not automatically detect tracks in this media.',
+        });
+      }
+    }
   });
 
   router.post('/media/thumbnail', (req, res) => {

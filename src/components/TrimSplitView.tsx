@@ -1,6 +1,7 @@
 import {
   AlertCircle,
   ArrowRight,
+  AudioWaveform,
   Camera,
   CheckCircle2,
   Download,
@@ -33,6 +34,7 @@ import type {
   Course,
   MediaFileItem,
   MediaJob,
+  TrackDetectionSensitivity,
   UserSettings,
   YouTubeMetadata,
 } from '../lib/types';
@@ -171,6 +173,10 @@ export function TrimSplitView({
   const [moduleTitle, setModuleTitle] = useState('Module 1: Auto-Split Lessons');
 
   const [submitting, setSubmitting] = useState(false);
+  const [detectingTracks, setDetectingTracks] = useState(false);
+  const [trackSensitivity, setTrackSensitivity] = useState<TrackDetectionSensitivity>('auto');
+  const [minTrackSeconds, setMinTrackSeconds] = useState(45);
+  const [trackScanSummary, setTrackScanSummary] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -213,19 +219,73 @@ export function TrimSplitView({
       if (meta.chapters.length > 0) {
         setChapters(meta.chapters);
         setDescriptionInput(
-          meta.chapters.map((c) => `${formatDuration(c.startSeconds)} - ${c.title}`).join('\n')
+          meta.chapters
+            .map((c) => `${formatDuration(c.startSeconds)} - ${formatDuration(c.endSeconds)} ${c.title}`)
+            .join('\n')
         );
+        setTrackScanSummary(null);
         setModuleTitle(`Module 1: ${meta.chapters.length} Course Lessons`);
         onNotify(`Loaded ${meta.chapters.length} exact chapters from "${meta.title}".`);
       } else {
         setChapters([]);
+        setTrackScanSummary(null);
         setDescriptionInput(meta.description || '');
-        onNotify('Video loaded. No official chapters found — paste description timestamps below.');
+        onNotify(
+          'Video loaded with no official chapters — click "Auto-Detect Tracks (Audio Scan)" to find every track automatically.'
+        );
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to fetch YouTube chapters.');
     } finally {
       setLoadingYt(false);
+    }
+  }
+
+  async function handleAutoDetectAudioTracks() {
+    setError(null);
+    setTrackScanSummary(null);
+
+    if (sourceType === 'youtube') {
+      const check = validateMediaUrl(ytUrl.trim());
+      if (!check.valid) {
+        setError(check.error || 'Paste a valid public video URL first.');
+        return;
+      }
+    } else if (!sourceFilename) {
+      setError('Select or upload a local video/audio file first.');
+      return;
+    }
+
+    setDetectingTracks(true);
+    try {
+      const res = await api.detectTracks({
+        sourceType,
+        url: sourceType === 'youtube' ? ytUrl.trim() : undefined,
+        sourceFilename: sourceType === 'local' ? sourceFilename : undefined,
+        sensitivity: trackSensitivity,
+        minTrackSeconds,
+        forceAudioScan: true,
+      });
+
+      setSplitMode('chapters');
+      setChapters(res.tracks);
+      setDescriptionInput(
+        res.tracks
+          .map((c) => `${formatDuration(c.startSeconds)} - ${formatDuration(c.endSeconds)} ${c.title}`)
+          .join('\n')
+      );
+      setTrackScanSummary(res.summary);
+      setModuleTitle(
+        `Module 1: ${res.tracks.length} Detected ${res.tracks.length === 1 ? 'Track' : 'Tracks'}`
+      );
+      onNotify(res.summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Automatic audio track detection failed.';
+      setError(msg);
+      onNotify(msg, 'error');
+    } finally {
+      setDetectingTracks(false);
     }
   }
 
@@ -530,10 +590,42 @@ export function TrimSplitView({
                   <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                     {ytMeta.channel} · Duration {formatDuration(ytMeta.durationSeconds)} ·{' '}
                     <span className="font-semibold text-blue-600 dark:text-blue-400">
-                      {chapters.length} chapters loaded
+                      {chapters.length} {chapters.length === 1 ? 'track' : 'tracks / chapters'} loaded
                     </span>
                   </p>
                 </div>
+              </div>
+            )}
+
+            {ytMeta && chapters.length <= 1 && (
+              <div className="p-3.5 rounded-xl bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-800/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <AudioWaveform
+                    className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                      Multi-track music video with no chapters?
+                    </p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                      Scan the audio waveform to automatically detect the start and end timestamp of every track inside this video.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={detectingTracks}
+                  onClick={() => void handleAutoDetectAudioTracks()}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {detectingTracks ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <AudioWaveform className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  {detectingTracks ? 'Scanning Audio...' : 'Auto-Detect Tracks'}
+                </button>
               </div>
             )}
 
@@ -942,29 +1034,119 @@ export function TrimSplitView({
             </div>
 
             {sourceType === 'youtube' || splitMode === 'chapters' ? (
-              <div className="space-y-3">
-                <label
-                  htmlFor="yt-desc-timestamps"
-                  className="block text-xs font-medium text-slate-600 dark:text-slate-400"
-                >
-                  Paste or Edit YouTube Description Timestamps
-                </label>
-                <textarea
-                  id="yt-desc-timestamps"
-                  dir="auto"
-                  rows={7}
-                  value={descriptionInput}
-                  onChange={(e) => setDescriptionInput(e.target.value)}
-                  placeholder={`0:00:00 - Lesson 1: Introduction\n0:07:57 - Lesson 2: Types of ML`}
-                  className="w-full p-3 text-xs font-mono rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
-                />
-                <button
-                  type="button"
-                  onClick={handleAutoDetectChapters}
-                  className="w-full px-4 py-2 text-xs font-semibold rounded-xl border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-                >
-                  Auto-Detect Chapters from Timestamps
-                </button>
+              <div className="space-y-4">
+                {/* Automatic Audio Track Boundary Detector */}
+                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 space-y-3">
+                  <div className="flex items-start gap-2">
+                    <AudioWaveform
+                      className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5"
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                        Auto-Detect Tracks (Audio Scan)
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                        Automatically finds each track&apos;s start &amp; end using silence gaps and continuous mix energy/timbre transitions.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label
+                        htmlFor="track-detect-mode"
+                        className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1"
+                      >
+                        Detection Mode
+                      </label>
+                      <select
+                        id="track-detect-mode"
+                        value={trackSensitivity}
+                        onChange={(e) =>
+                          setTrackSensitivity(e.target.value as TrackDetectionSensitivity)
+                        }
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                      >
+                        <option value="auto">Auto (Silence + Crossfade)</option>
+                        <option value="clear">Clear Silence Gaps (Albums)</option>
+                        <option value="continuous">Continuous Mix / Crossfade</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="track-min-len"
+                        className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1"
+                      >
+                        Min Track Length
+                      </label>
+                      <select
+                        id="track-min-len"
+                        value={minTrackSeconds}
+                        onChange={(e) => setMinTrackSeconds(Number(e.target.value))}
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                      >
+                        <option value={20}>20 seconds</option>
+                        <option value={30}>30 seconds</option>
+                        <option value={45}>45 seconds (Default)</option>
+                        <option value={60}>1 minute</option>
+                        <option value={90}>1 min 30 sec</option>
+                        <option value={120}>2 minutes</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={detectingTracks}
+                    onClick={() => void handleAutoDetectAudioTracks()}
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60 transition-colors cursor-pointer"
+                  >
+                    {detectingTracks ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <AudioWaveform className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                    {detectingTracks
+                      ? 'Scanning Audio for Track Boundaries...'
+                      : 'Auto-Detect Tracks from Audio'}
+                  </button>
+
+                  {trackScanSummary && (
+                    <p
+                      role="status"
+                      className="text-[11px] text-emerald-700 dark:text-emerald-400 flex items-start gap-1.5"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                      <span>{trackScanSummary}</span>
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-2.5">
+                  <label
+                    htmlFor="yt-desc-timestamps"
+                    className="block text-xs font-medium text-slate-600 dark:text-slate-400"
+                  >
+                    Or Paste / Edit Track &amp; Chapter Timestamps
+                  </label>
+                  <textarea
+                    id="yt-desc-timestamps"
+                    dir="auto"
+                    rows={6}
+                    value={descriptionInput}
+                    onChange={(e) => setDescriptionInput(e.target.value)}
+                    placeholder={`00:00 - 03:45 Track 1\n03:46 - 07:12 Track 2\n07:15 Track 3`}
+                    className="w-full p-3 text-xs font-mono rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAutoDetectChapters}
+                    className="w-full px-4 py-2 text-xs font-semibold rounded-xl border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    Parse Chapters from Timestamps Text
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="space-y-3">
