@@ -5623,7 +5623,8 @@ export async function detectTracksInMediaSource(params: {
           [...isolated.args, '--no-exec', ...baseArgs, '--', checked.normalizedUrl],
           {
             signal: params.signal,
-            timeoutMs: 300_000,
+            timeoutMs: 600_000,
+            idleTimeoutMs: 90_000,
           }
         );
         const match = fs

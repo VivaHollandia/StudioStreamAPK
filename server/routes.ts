@@ -1055,7 +1055,7 @@ export function createApiRouter(): express.Router {
       return;
     }
     const controller = new AbortController();
-    req.on('close', () => {
+    res.on('close', () => {
       if (!res.writableEnded) controller.abort();
     });
     try {
@@ -1112,7 +1112,7 @@ export function createApiRouter(): express.Router {
       }
     }, 20_000);
 
-    req.on('close', () => {
+    res.on('close', () => {
       clearInterval(keepalive);
     });
   });

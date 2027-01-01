@@ -328,7 +328,7 @@ export function detectTracksFromPcmFrames(params: {
   // Non-maximum suppression enforcing `minTrack` spacing (keep strongest transition peaks)
   candidates.sort((a, b) => b.score - a.score);
   const chosenSplits: number[] = [];
-  const maxAllowedTracks = Math.max(2, Math.min(60, Math.floor(total / minTrack)));
+  const maxAllowedTracks = Math.max(2, Math.min(150, Math.floor(total / minTrack)));
 
   for (const cand of candidates) {
     if (chosenSplits.length >= maxAllowedTracks - 1) break;
@@ -394,7 +394,7 @@ function runFfmpegSilencePass(params: {
     const timeout = setTimeout(() => {
       child.kill('SIGKILL');
       reject(new Error('Audio silence scan timed out.'));
-    }, 180_000);
+    }, 600_000);
 
     const onAbort = () => {
       child.kill('SIGKILL');
@@ -504,7 +504,7 @@ export function extractAudioFeatureFrames(params: {
     const timeout = setTimeout(() => {
       child.kill('SIGKILL');
       reject(new Error('Audio transition scan timed out.'));
-    }, 180_000);
+    }, 600_000);
 
     const onAbort = () => {
       child.kill('SIGKILL');

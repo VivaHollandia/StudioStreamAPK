@@ -56,6 +56,8 @@ async function bootstrap() {
   app.use('/api', createApiRouter());
 
   const httpServer = http.createServer(app);
+  httpServer.requestTimeout = 900_000;
+  httpServer.headersTimeout = 65_000;
 
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');

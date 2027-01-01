@@ -1986,3 +1986,65 @@ test('track-detector parses silence gaps, ignores brief mid-song pauses, and det
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('POST /api/media/detect-tracks completes without premature req.on(close) abort', async () => {
+  const express = (await import('express')).default;
+  const http = await import('node:http');
+  const { execFileSync } = await import('node:child_process');
+  const { createApiRouter } = await import('./routes.ts');
+  const { MEDIA_DIR } = await import('./db.ts');
+
+  const testFilename = `http_track_scan_test_${Date.now()}.wav`;
+  const testPath = path.join(MEDIA_DIR, testFilename);
+  let server: ReturnType<typeof http.createServer> | null = null;
+
+  try {
+    execFileSync('ffmpeg', [
+      '-y',
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=20',
+      '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono:d=2',
+      '-f', 'lavfi', '-i', 'sine=frequency=550:duration=20',
+      '-filter_complex', '[0:a][1:a][2:a]concat=n=3:v=0:a=1[out]',
+      '-map', '[out]',
+      testPath,
+    ]);
+
+    const app = express();
+    app.use(express.json());
+    app.use('/api', createApiRouter());
+    server = http.createServer(app);
+    await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', () => resolve()));
+    const addr = server.address() as { port: number };
+
+    const res = await fetch(`http://127.0.0.1:${addr.port}/api/media/detect-tracks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sourceType: 'local',
+        sourceFilename: testFilename,
+        sensitivity: 'auto',
+        minTrackSeconds: 15,
+        forceAudioScan: true,
+      }),
+    });
+    const json = (await res.json()) as {
+      error?: string;
+      method?: string;
+      tracks?: Array<{ startSeconds: number; endSeconds: number }>;
+    };
+    assert.equal(res.status, 200, `Unexpected error: ${json.error || ''}`);
+    assert.equal(json.method, 'silence');
+    assert.equal(json.tracks?.length, 2);
+  } finally {
+    if (server) {
+      await new Promise<void>((resolve) => server!.close(() => resolve()));
+    }
+    if (fs.existsSync(testPath)) {
+      fs.unlinkSync(testPath);
+    }
+  }
+});
+

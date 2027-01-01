@@ -1112,7 +1112,16 @@ export function TrimSplitView({
                       : 'Auto-Detect Tracks from Audio'}
                   </button>
 
-                  {trackScanSummary && (
+                  {detectingTracks && (
+                    <p
+                      role="status"
+                      className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed"
+                    >
+                      Downloading lightweight audio and analyzing waveforms. Videos over 1 hour can take 1–2 minutes — please keep this window open.
+                    </p>
+                  )}
+
+                  {trackScanSummary && !detectingTracks && (
                     <p
                       role="status"
                       className="text-[11px] text-emerald-700 dark:text-emerald-400 flex items-start gap-1.5"

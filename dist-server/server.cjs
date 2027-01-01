@@ -145580,7 +145580,7 @@ function detectTracksFromPcmFrames(params) {
   }
   candidates.sort((a4, b) => b.score - a4.score);
   const chosenSplits = [];
-  const maxAllowedTracks = Math.max(2, Math.min(60, Math.floor(total / minTrack)));
+  const maxAllowedTracks = Math.max(2, Math.min(150, Math.floor(total / minTrack)));
   for (const cand of candidates) {
     if (chosenSplits.length >= maxAllowedTracks - 1) break;
     const tooClose = chosenSplits.some((s) => Math.abs(s - cand.second) < minTrack);
@@ -145633,7 +145633,7 @@ function runFfmpegSilencePass(params) {
     const timeout = setTimeout(() => {
       child2.kill("SIGKILL");
       reject2(new Error("Audio silence scan timed out."));
-    }, 18e4);
+    }, 6e5);
     const onAbort = () => {
       child2.kill("SIGKILL");
       reject2(new Error("Audio scan cancelled."));
@@ -145725,7 +145725,7 @@ function extractAudioFeatureFrames(params) {
     const timeout = setTimeout(() => {
       child2.kill("SIGKILL");
       reject2(new Error("Audio transition scan timed out."));
-    }, 18e4);
+    }, 6e5);
     const onAbort = () => {
       child2.kill("SIGKILL");
       reject2(new Error("Audio transition scan cancelled."));
@@ -150258,7 +150258,8 @@ async function detectTracksInMediaSource(params) {
           [...isolated.args, "--no-exec", ...baseArgs, "--", checked.normalizedUrl],
           {
             signal: params.signal,
-            timeoutMs: 3e5
+            timeoutMs: 6e5,
+            idleTimeoutMs: 9e4
           }
         );
         const match = import_node_fs5.default.readdirSync(MEDIA_DIR).find((name) => name.startsWith(tempBase) && !name.endsWith(".part") && !name.endsWith(".ytdl"));
@@ -152125,7 +152126,7 @@ function createApiRouter() {
       return;
     }
     const controller = new AbortController();
-    req.on("close", () => {
+    res.on("close", () => {
       if (!res.writableEnded) controller.abort();
     });
     try {
@@ -152176,7 +152177,7 @@ data: ${JSON.stringify({ ok: true })}
         clearInterval(keepalive);
       }
     }, 2e4);
-    req.on("close", () => {
+    res.on("close", () => {
       clearInterval(keepalive);
     });
   });
@@ -152519,6 +152520,8 @@ async function bootstrap() {
   });
   app.use("/api", createApiRouter());
   const httpServer = import_node_http.default.createServer(app);
+  httpServer.requestTimeout = 9e5;
+  httpServer.headersTimeout = 65e3;
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
