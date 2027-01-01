@@ -151542,7 +151542,7 @@ async function ensureJobZipArchive(jobId) {
   }
 }
 var MAX_UPLOAD_BYTES = (Number(process.env.MAX_UPLOAD_MB) || 1024) * 1024 * 1024;
-var UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024;
+var UPLOAD_CHUNK_BYTES = 2 * 1024 * 1024;
 var CHUNK_UPLOADS_DIR = import_node_path8.default.join(DATA_DIR, "uploads");
 var SAFE_UPLOAD_ID_RE = /^[a-f0-9]{24,48}$/;
 var ALLOWED_UPLOAD_EXTS = /* @__PURE__ */ new Set([
@@ -152160,7 +152160,7 @@ function createApiRouter() {
     const sessionDir = import_node_path8.default.join(CHUNK_UPLOADS_DIR, uploadId);
     import_node_fs7.default.mkdirSync(sessionDir, { recursive: true });
     try {
-      const cutoff = Date.now() - 2 * 60 * 60 * 1e3;
+      const cutoff = Date.now() - 30 * 60 * 1e3;
       for (const entry of import_node_fs7.default.readdirSync(CHUNK_UPLOADS_DIR)) {
         if (!SAFE_UPLOAD_ID_RE.test(entry)) continue;
         const p = import_node_path8.default.join(CHUNK_UPLOADS_DIR, entry);

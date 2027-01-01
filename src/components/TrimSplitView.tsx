@@ -213,7 +213,7 @@ export function TrimSplitView({
     });
   }, [nativeAndroidReady]);
 
-  async function handleOnPhoneDownload() {
+  async function handleOnPhoneDownload(requestedMode: 'audio' | 'video') {
     const clean = ytUrl.trim();
     const check = validateMediaUrl(clean);
     if (!check.valid) {
@@ -234,9 +234,9 @@ export function TrimSplitView({
     try {
       const res = await startOnPhoneDownload({
         url: clean,
-        mode: ytSplitFormat === 'audio' ? 'audio' : 'video',
+        mode: requestedMode,
         quality: '720p',
-        audioCodec: 'mp3',
+        audioCodec: requestedMode === 'audio' ? 'm4a' : 'mp3',
       });
       setOnPhoneDoneFolder(res.outputFolder || 'Download/StudyStream');
       onNotify(
@@ -709,7 +709,7 @@ export function TrimSplitView({
                       server, so YouTube won&apos;t ask for cookies.txt.
                     </p>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     {onPhoneDownloading ? (
                       <button
                         type="button"
@@ -719,14 +719,24 @@ export function TrimSplitView({
                         Cancel
                       </button>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => void handleOnPhoneDownload()}
-                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 whitespace-nowrap cursor-pointer"
-                      >
-                        <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                        Download {ytSplitFormat === 'audio' ? 'MP3' : 'Video'} on Phone
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handleOnPhoneDownload('audio')}
+                          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 whitespace-nowrap cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                          Download Audio (Fastest)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleOnPhoneDownload('video')}
+                          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl border border-emerald-600 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/60 dark:hover:bg-emerald-900/40 whitespace-nowrap cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                          Download Video
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>
@@ -904,9 +914,9 @@ export function TrimSplitView({
                 </div>
               )}
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Upload any local course video (up to 1 GB, 4 MB chunks for reliable mobile uploads)
-                to split it into real full-length lessons using your detected or pasted chapters
-                below.
+                Upload any local course video or audio (up to 1 GB, 2 MB chunks for reliable mobile
+                uploads) to split it into real full-length lessons using your detected or pasted
+                chapters below.
               </p>
             </div>
 

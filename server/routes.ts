@@ -260,7 +260,7 @@ async function ensureJobZipArchive(jobId: string): Promise<{
 }
 
 const MAX_UPLOAD_BYTES = (Number(process.env.MAX_UPLOAD_MB) || 1024) * 1024 * 1024;
-const UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024; // 4 MB chunks upload smoothly on mobile cellular/Wi-Fi & stay well under Cloud Run's 32 MB limit
+const UPLOAD_CHUNK_BYTES = 2 * 1024 * 1024; // 2 MB chunks give fast mobile progress & stay well under Cloud Run's 32 MB limit
 const CHUNK_UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 const SAFE_UPLOAD_ID_RE = /^[a-f0-9]{24,48}$/;
 const ALLOWED_UPLOAD_EXTS = new Set([
@@ -948,9 +948,9 @@ export function createApiRouter(): express.Router {
     const uploadId = crypto.randomBytes(16).toString('hex');
     const sessionDir = path.join(CHUNK_UPLOADS_DIR, uploadId);
     fs.mkdirSync(sessionDir, { recursive: true });
-    // Prune stale unfinished chunk sessions (> 2 hours old)
+    // Prune stale unfinished chunk sessions (> 30 minutes old) to protect Cloud Run tmpfs
     try {
-      const cutoff = Date.now() - 2 * 60 * 60 * 1000;
+      const cutoff = Date.now() - 30 * 60 * 1000;
       for (const entry of fs.readdirSync(CHUNK_UPLOADS_DIR)) {
         if (!SAFE_UPLOAD_ID_RE.test(entry)) continue;
         const p = path.join(CHUNK_UPLOADS_DIR, entry);

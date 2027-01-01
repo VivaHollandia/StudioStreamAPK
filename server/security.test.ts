@@ -2088,7 +2088,7 @@ test('POST /api/media/upload chunked flow assembles bytes and cleans up session'
       error?: string;
     };
     assert.equal(initRes.status, 201, `Init failed: ${initJson.error || ''}`);
-    assert.equal(initJson.chunkSizeBytes, 4 * 1024 * 1024);
+    assert.equal(initJson.chunkSizeBytes, 2 * 1024 * 1024);
     assert.ok(initJson.uploadId);
     uploadId = initJson.uploadId!;
 

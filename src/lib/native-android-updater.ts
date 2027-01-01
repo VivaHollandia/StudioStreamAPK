@@ -107,7 +107,7 @@ interface DesktopUpdaterBridge {
 
 const REPO_STORAGE_KEY = 'studystream_github_releases_repo';
 const DEFAULT_GITHUB_REPO = 'VivaHollandia/StudioStreamAPK';
-const FALLBACK_APP_VERSION = '1.1.5';
+const FALLBACK_APP_VERSION = '1.1.6';
 const VALID_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 export function parseGitHubRepo(raw?: string | null): string | null {

@@ -193,7 +193,7 @@ export const api = {
     file: File,
     onProgress?: (info: { percent: number; loadedBytes: number; totalBytes: number }) => void
   ): Promise<{ filename: string; sizeBytes: number; durationSeconds: number; url: string }> => {
-    const CHUNK_THRESHOLD_BYTES = 8 * 1024 * 1024;
+    const CHUNK_THRESHOLD_BYTES = 4 * 1024 * 1024;
     if (file.size <= CHUNK_THRESHOLD_BYTES) {
       onProgress?.({ percent: 10, loadedBytes: 0, totalBytes: file.size });
       const fd = new FormData();
@@ -221,14 +221,36 @@ export const api = {
       }),
     });
 
-    const chunkSize = init.chunkSizeBytes || 4 * 1024 * 1024;
+    const chunkSize = init.chunkSizeBytes || 2 * 1024 * 1024;
     const totalChunks = Math.ceil(file.size / chunkSize);
+    onProgress?.({ percent: 1, loadedBytes: 0, totalBytes: file.size });
+
+    const readSliceBuffer = async (blob: Blob): Promise<ArrayBuffer> => {
+      if (typeof blob.arrayBuffer === 'function') {
+        return blob.arrayBuffer();
+      }
+      return new Promise<ArrayBuffer>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as ArrayBuffer);
+        reader.onerror = () => reject(new Error('Could not read selected file on device.'));
+        reader.readAsArrayBuffer(blob);
+      });
+    };
 
     let i = 0;
     while (i < totalChunks) {
       const start = i * chunkSize;
       const end = Math.min(file.size, start + chunkSize);
       const slice = file.slice(start, end);
+      // Android WebView content:// URIs can stall when passing a raw Blob slice directly to fetch().
+      // Materializing the 2 MB slice into an ArrayBuffer guarantees reliable transmission.
+      const chunkBuffer = await readSliceBuffer(slice);
+      if (end > start && chunkBuffer.byteLength === 0) {
+        throw new Error(
+          'Your phone could not read this file from the picker. Try choosing it directly from Downloads or Internal Storage.'
+        );
+      }
+
       const headers = new Headers({
         'Content-Type': 'application/octet-stream',
       });
@@ -249,7 +271,7 @@ export const api = {
           const resp = await fetch(chunkUrl, {
             method: 'POST',
             headers,
-            body: slice,
+            body: chunkBuffer,
             signal: controller.signal,
           });
           if (resp.status === 409) {
