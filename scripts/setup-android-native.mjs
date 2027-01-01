@@ -35,6 +35,7 @@ export function applyAndroidNativePatch(options = {}) {
     'StudyStreamDownloaderPlugin.java',
     'StudyStreamLocalePlugin.java',
     'StudyStreamUpdaterPlugin.java',
+    'StudyStreamOnPhoneStudioPlugin.java',
     'MainActivity.java',
   ]) {
     const src = path.join(nativeSrcDir, filename);

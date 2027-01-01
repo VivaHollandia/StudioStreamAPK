@@ -17,6 +17,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(StudyStreamDownloaderPlugin.class);
         registerPlugin(StudyStreamLocalePlugin.class);
         registerPlugin(StudyStreamUpdaterPlugin.class);
+        registerPlugin(StudyStreamOnPhoneStudioPlugin.class);
         super.onCreate(savedInstanceState);
         handleIncomingShareIntent(getIntent());
     }

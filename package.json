@@ -3,7 +3,7 @@
   "description": "StudyStream — Personal Study Media Downloader, Converter & Course Studio",
   "author": "StudyStream",
   "private": true,
-  "version": "1.1.6",
+  "version": "1.1.7",
   "main": "electron/main.cjs",
   "type": "module",
   "scripts": {

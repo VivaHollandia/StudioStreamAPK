@@ -45,6 +45,15 @@ import {
   subscribeOnPhoneDownloadProgress,
   type OnPhoneDownloadProgressEvent,
 } from '../lib/native-android-downloader';
+import {
+  cancelOnPhoneStudioJob,
+  detectTracksOnPhone,
+  isNativeAndroidStudioAvailable,
+  splitCourseOnPhone,
+  subscribeOnPhoneStudioProgress,
+  type OnPhoneSplitResult,
+  type OnPhoneStudioProgressEvent,
+} from '../lib/native-android-studio';
 import { validateMediaUrl } from '../lib/validation';
 import { MediaImage } from './MediaImage';
 
@@ -145,6 +154,9 @@ export function TrimSplitView({
   const [onPhoneProgress, setOnPhoneProgress] = useState<OnPhoneDownloadProgressEvent | null>(null);
   const [onPhoneDoneFolder, setOnPhoneDoneFolder] = useState<string | null>(null);
   const nativeAndroidReady = isNativeAndroidDownloaderAvailable();
+  const nativeAndroidStudioReady = isNativeAndroidStudioAvailable();
+  const [studioProgress, setStudioProgress] = useState<OnPhoneStudioProgressEvent | null>(null);
+  const [studioSplitResult, setStudioSplitResult] = useState<OnPhoneSplitResult | null>(null);
   const [activeTab, setActiveTab] = useState<'trim' | 'split'>('split');
 
   // YouTube source state
@@ -154,6 +166,9 @@ export function TrimSplitView({
   );
   const [loadingYt, setLoadingYt] = useState(false);
   const [ytSplitFormat, setYtSplitFormat] = useState<'video' | 'audio'>('video');
+  const [ytAudioCodec, setYtAudioCodec] = useState<'mp3' | 'm4a'>(
+    settings.defaultAudioCodec === 'aac' ? 'm4a' : 'mp3'
+  );
   const [personalUseConfirmed, setPersonalUseConfirmed] = useState(
     settings.complianceAcknowledged
   );
@@ -212,6 +227,13 @@ export function TrimSplitView({
       }
     });
   }, [nativeAndroidReady]);
+
+  useEffect(() => {
+    if (!nativeAndroidStudioReady) return;
+    return subscribeOnPhoneStudioProgress((ev) => {
+      setStudioProgress(ev);
+    });
+  }, [nativeAndroidStudioReady]);
 
   async function handleOnPhoneDownload(requestedMode: 'audio' | 'video') {
     const clean = ytUrl.trim();
@@ -325,15 +347,30 @@ export function TrimSplitView({
     }
 
     setDetectingTracks(true);
-    try {
-      const res = await api.detectTracks({
-        sourceType,
-        url: sourceType === 'youtube' ? ytUrl.trim() : undefined,
-        sourceFilename: sourceType === 'local' ? sourceFilename : undefined,
-        sensitivity: trackSensitivity,
-        minTrackSeconds,
-        forceAudioScan: true,
+    if (sourceType === 'youtube' && nativeAndroidStudioReady) {
+      setStudioProgress({
+        jobId: '',
+        phase: 'initializing',
+        progress: 2,
+        stage: 'Starting on-phone track scan (no cookies required)...',
       });
+    }
+    try {
+      const res =
+        sourceType === 'youtube' && nativeAndroidStudioReady
+          ? await detectTracksOnPhone({
+              url: ytUrl.trim(),
+              sensitivity: trackSensitivity,
+              minTrackSeconds,
+            })
+          : await api.detectTracks({
+              sourceType,
+              url: sourceType === 'youtube' ? ytUrl.trim() : undefined,
+              sourceFilename: sourceType === 'local' ? sourceFilename : undefined,
+              sensitivity: trackSensitivity,
+              minTrackSeconds,
+              forceAudioScan: true,
+            });
 
       setSplitMode('chapters');
       setChapters(res.tracks);
@@ -445,28 +482,60 @@ export function TrimSplitView({
         return;
       }
       setSubmitting(true);
+      setStudioSplitResult(null);
       try {
-        const res = await api.splitYouTubeCourse({
-          url: ytUrl.trim(),
-          mode: ytSplitFormat,
-          videoQuality: settings.defaultVideoQuality,
-          audioBitrate: settings.defaultAudioBitrate,
-          audioCodec: settings.defaultAudioCodec,
-          courseId: targetCourseId || undefined,
-          courseTitle: targetCourseId ? undefined : newCourseTitle.trim() || ytMeta?.title,
-          moduleTitle: moduleTitle.trim() || `Course Lessons (${chapters.length} Parts)`,
-          chapters: chapters.map((c) => ({
-            title: c.title.trim() || 'Untitled Lesson',
-            startSeconds: c.startSeconds,
-            endSeconds: Math.max(c.startSeconds + 1, c.endSeconds),
-          })),
-          personalUseConfirmed: true,
-        });
-        setActiveSplitJobId(res.job.id);
-        onJobQueued(res.job);
-        onNotify(`Splitting ${chapters.length} YouTube lessons into your Course Library.`);
+        if (nativeAndroidStudioReady) {
+          setStudioProgress({
+            jobId: '',
+            phase: 'initializing',
+            progress: 2,
+            stage: `Starting on-phone split (${chapters.length} tracks, no cookies required)...`,
+            completedTracks: 0,
+            totalTracks: chapters.length,
+          });
+          const phoneRes = await splitCourseOnPhone({
+            url: ytUrl.trim(),
+            mode: ytSplitFormat,
+            videoQuality: settings.defaultVideoQuality,
+            audioCodec: ytAudioCodec,
+            audioBitrate: settings.defaultAudioBitrate,
+            courseTitle: newCourseTitle.trim() || ytMeta?.title || 'Split_Course',
+            chapters: chapters.map((c) => ({
+              title: c.title.trim() || 'Untitled Lesson',
+              startSeconds: c.startSeconds,
+              endSeconds: Math.max(c.startSeconds + 1, c.endSeconds),
+            })),
+          });
+          setStudioSplitResult(phoneRes);
+          onNotify(
+            phoneRes.message ||
+              `Saved ${phoneRes.fileCount} tracks directly to ${phoneRes.outputFolder}.`
+          );
+        } else {
+          const res = await api.splitYouTubeCourse({
+            url: ytUrl.trim(),
+            mode: ytSplitFormat,
+            videoQuality: settings.defaultVideoQuality,
+            audioBitrate: settings.defaultAudioBitrate,
+            audioCodec: ytAudioCodec === 'm4a' ? 'aac' : 'mp3',
+            courseId: targetCourseId || undefined,
+            courseTitle: targetCourseId ? undefined : newCourseTitle.trim() || ytMeta?.title,
+            moduleTitle: moduleTitle.trim() || `Course Lessons (${chapters.length} Parts)`,
+            chapters: chapters.map((c) => ({
+              title: c.title.trim() || 'Untitled Lesson',
+              startSeconds: c.startSeconds,
+              endSeconds: Math.max(c.startSeconds + 1, c.endSeconds),
+            })),
+            personalUseConfirmed: true,
+          });
+          setActiveSplitJobId(res.job.id);
+          onJobQueued(res.job);
+          onNotify(`Splitting ${chapters.length} YouTube lessons into your Course Library.`);
+        }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'YouTube course split failed.');
+        const msg = err instanceof Error ? err.message : 'YouTube course split failed.';
+        setError(msg);
+        onNotify(msg, 'error');
       } finally {
         setSubmitting(false);
       }
@@ -702,11 +771,14 @@ export function TrimSplitView({
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-slate-900 dark:text-white">
-                      Android On-Phone Download (No Cookies Needed)
+                      {nativeAndroidStudioReady
+                        ? 'Android On-Phone Studio Ready (No Cookies Needed)'
+                        : 'Android On-Phone Download (No Cookies Needed)'}
                     </p>
                     <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                      Downloads directly using your phone&apos;s own connection instead of the cloud
-                      server, so YouTube won&apos;t ask for cookies.txt.
+                      {nativeAndroidStudioReady
+                        ? 'Auto-Detect Tracks and Split YouTube Course run directly on your phone via bundled yt-dlp & FFmpeg — saving every split track straight to Download/StudyStream with zero cookies.'
+                        : 'Downloads directly using your phone’s own connection instead of the cloud server, so YouTube won’t ask for cookies.txt.'}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -943,6 +1015,71 @@ export function TrimSplitView({
           </div>
         )}
       </div>
+
+      {/* Inline Native Android On-Phone Studio Live Progress Banner */}
+      {nativeAndroidStudioReady &&
+        (detectingTracks || submitting || studioSplitResult) && (
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-emerald-500/40 p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {!detectingTracks && !submitting && studioSplitResult ? (
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                ) : (
+                  <Loader2 className="w-5 h-5 text-emerald-600 animate-spin shrink-0" />
+                )}
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                    {studioSplitResult && !submitting && !detectingTracks
+                      ? `Saved ${studioSplitResult.fileCount} tracks on phone`
+                      : detectingTracks
+                        ? 'On-Phone Track Detection (No Cookies)'
+                        : 'On-Phone FFmpeg Course Split (No Cookies)'}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    {studioSplitResult && !submitting && !detectingTracks
+                      ? studioSplitResult.message
+                      : studioProgress?.stage || 'Working on your phone...'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2.5 shrink-0">
+                <span className="font-mono text-xs font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">
+                  {studioSplitResult && !submitting && !detectingTracks
+                    ? '100%'
+                    : `${studioProgress?.progress ?? 0}%`}
+                </span>
+                {(detectingTracks || submitting) && (
+                  <button
+                    type="button"
+                    onClick={() => void cancelOnPhoneStudioJob()}
+                    className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-red-300 dark:border-red-700 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+              <div
+                className="h-full bg-emerald-600 transition-all duration-300"
+                style={{
+                  width: `${
+                    studioSplitResult && !submitting && !detectingTracks
+                      ? 100
+                      : Math.max(2, studioProgress?.progress ?? 2)
+                  }%`,
+                }}
+              />
+            </div>
+            {studioSplitResult && !submitting && !detectingTracks && (
+              <p className="text-xs text-emerald-700 dark:text-emerald-300">
+                All {studioSplitResult.fileCount} files are ready in your phone&apos;s{' '}
+                <span className="font-mono font-semibold">{studioSplitResult.outputFolder}</span>{' '}
+                folder.
+              </p>
+            )}
+          </div>
+        )}
 
       {/* Inline Live Split Progress Banner */}
       {activeSplitJob && (
@@ -1390,22 +1527,43 @@ export function TrimSplitView({
               {(sourceType === 'youtube' || lessonMode) && (
                 <div className="space-y-2.5 pt-1">
                   {sourceType === 'youtube' && (
-                    <div>
-                      <label
-                        htmlFor="yt-split-fmt"
-                        className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-                      >
-                        Output Format
-                      </label>
-                      <select
-                        id="yt-split-fmt"
-                        value={ytSplitFormat}
-                        onChange={(e) => setYtSplitFormat(e.target.value as 'video' | 'audio')}
-                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
-                      >
-                        <option value="video">Video Lessons (MP4)</option>
-                        <option value="audio">Audio Lessons (MP3)</option>
-                      </select>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label
+                          htmlFor="yt-split-fmt"
+                          className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                        >
+                          Output Format
+                        </label>
+                        <select
+                          id="yt-split-fmt"
+                          value={ytSplitFormat}
+                          onChange={(e) => setYtSplitFormat(e.target.value as 'video' | 'audio')}
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
+                        >
+                          <option value="video">Video Lessons (MP4)</option>
+                          <option value="audio">Audio Lessons (MP3 / M4A)</option>
+                        </select>
+                      </div>
+                      {ytSplitFormat === 'audio' && (
+                        <div>
+                          <label
+                            htmlFor="yt-audio-codec"
+                            className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                          >
+                            Audio Codec
+                          </label>
+                          <select
+                            id="yt-audio-codec"
+                            value={ytAudioCodec}
+                            onChange={(e) => setYtAudioCodec(e.target.value as 'mp3' | 'm4a')}
+                            className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
+                          >
+                            <option value="mp3">MP3 (Universal)</option>
+                            <option value="m4a">M4A (Fastest Stream Copy)</option>
+                          </select>
+                        </div>
+                      )}
                     </div>
                   )}
                   <div>

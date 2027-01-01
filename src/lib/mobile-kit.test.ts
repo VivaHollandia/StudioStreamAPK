@@ -225,6 +225,7 @@ test('setup-android-native.mjs idempotently injects Java plugins, Per-App Langua
     assert.equal(fs.existsSync(path.join(javaDir, 'StudyStreamDownloaderPlugin.java')), true);
     assert.equal(fs.existsSync(path.join(javaDir, 'StudyStreamLocalePlugin.java')), true);
     assert.equal(fs.existsSync(path.join(javaDir, 'StudyStreamUpdaterPlugin.java')), true);
+    assert.equal(fs.existsSync(path.join(javaDir, 'StudyStreamOnPhoneStudioPlugin.java')), true);
     assert.equal(fs.existsSync(path.join(javaDir, 'MainActivity.java')), true);
 
     const localesXmlPath = path.join(mainDir, 'res', 'xml', 'locales_config.xml');
@@ -804,6 +805,113 @@ test('desktop updater bridge integrates cleanly with renderer update checker, pr
     }
   }
 });
+
+test('native-android-studio bridge runs on-phone URL track detection, splitting, progress events, and cancel cleanly', async () => {
+  const {
+    cancelOnPhoneStudioJob,
+    detectTracksOnPhone,
+    isNativeAndroidStudioAvailable,
+    splitCourseOnPhone,
+    subscribeOnPhoneStudioProgress,
+  } = await import('./native-android-studio.ts');
+
+  const g = globalThis as unknown as { window?: Record<string, unknown> };
+  const prevWindow = g.window;
+  const listeners: Array<(data: Record<string, unknown>) => void> = [];
+
+  try {
+    assert.equal(isNativeAndroidStudioAvailable(), false);
+
+    g.window = {
+      Capacitor: {
+        getPlatform: () => 'android',
+        Plugins: {
+          StudyStreamOnPhoneStudio: {
+            detectTracks: async () => {
+              for (const fn of listeners) {
+                fn({ jobId: 'st_1', phase: 'scanning', progress: 80, stage: 'Scanning silence...' });
+              }
+              return {
+                tracks: [
+                  { id: 'tr_1', title: 'Track 1', startSeconds: 0, endSeconds: 185 },
+                  { id: 'tr_2', title: 'Track 2', startSeconds: 185, endSeconds: 370 },
+                ],
+                totalDurationSeconds: 370,
+                method: 'silence',
+                summary: 'Detected 2 tracks on your phone.',
+              };
+            },
+            splitCourse: async () => {
+              for (const fn of listeners) {
+                fn({
+                  jobId: 'st_2',
+                  phase: 'splitting',
+                  progress: 75,
+                  stage: 'Splitting 2/2',
+                  completedTracks: 1,
+                  totalTracks: 2,
+                });
+              }
+              return {
+                jobId: 'st_2',
+                files: ['01 - Track 1.mp3', '02 - Track 2.mp3'],
+                fileCount: 2,
+                outputFolder: 'Download/StudyStream/Arabic_Oud',
+                message: 'Saved 2 tracks directly to Download/StudyStream/Arabic_Oud',
+              };
+            },
+            cancelJob: async () => ({ cancelled: true }),
+            addListener: (_event: string, cb: (data: Record<string, unknown>) => void) => {
+              listeners.push(cb);
+              return {
+                remove: () => {
+                  const idx = listeners.indexOf(cb);
+                  if (idx >= 0) listeners.splice(idx, 1);
+                },
+              };
+            },
+          },
+        },
+      },
+    };
+
+    assert.equal(isNativeAndroidStudioAvailable(), true);
+    const seenPhases: string[] = [];
+    const unsub = subscribeOnPhoneStudioProgress((ev) => seenPhases.push(`${ev.phase}:${ev.progress}`));
+
+    const detected = await detectTracksOnPhone({
+      url: 'https://www.youtube.com/watch?v=DB83reAVowg',
+      sensitivity: 'auto',
+      minTrackSeconds: 45,
+    });
+    assert.equal(detected.tracks.length, 2);
+    assert.equal(detected.method, 'silence');
+
+    const splitRes = await splitCourseOnPhone({
+      url: 'https://www.youtube.com/watch?v=DB83reAVowg',
+      mode: 'audio',
+      audioCodec: 'mp3',
+      courseTitle: 'Arabic Oud',
+      chapters: detected.tracks.map((t) => ({
+        title: t.title,
+        startSeconds: t.startSeconds,
+        endSeconds: t.endSeconds,
+      })),
+    });
+    assert.equal(splitRes.fileCount, 2);
+    assert.equal(splitRes.outputFolder, 'Download/StudyStream/Arabic_Oud');
+    assert.deepEqual(seenPhases, ['scanning:80', 'splitting:75']);
+    assert.equal(await cancelOnPhoneStudioJob(), true);
+    unsub();
+  } finally {
+    if (prevWindow === undefined) {
+      delete g.window;
+    } else {
+      g.window = prevWindow;
+    }
+  }
+});
+
 
 
 
